@@ -6,7 +6,7 @@ local Lighting = game:GetService("Lighting")
 local LocalPlayer = Players.LocalPlayer
 local __ok, __err = xpcall(function()
 local TITLE = "Ard Hub"
-local VERSION = "v2.12.1"
+local VERSION = "v2.12.3"
 local FOOTER = "Garden Tower Defense | Ard Hub by Ardhi | " .. VERSION
 local ROOT_DIR = "ArdHub"
 local CONFIG_FILE = ROOT_DIR .. "/config.json"
@@ -1415,7 +1415,8 @@ local GAME = {
             if type(args[1]) ~= "number" then return nil end
             -- balasan server: true, <status auto upgrade sesudah ditekan>
             local all = ctx and ctx.results
-            local state = (all and all[1] == true and type(all[2]) == "boolean") and all[2] or nil
+            local state = nil
+            if all and all[1] == true and type(all[2]) == "boolean" then state = all[2] end
             return { ID = args[1], State = state }
         end,
         UpgradeUnit = function(args, ctx)
@@ -1615,7 +1616,6 @@ local Cfg = {
     telemetryInterval = 30,
     matchesBeforeReturn = 1,
     baseTime = true, baseWave = false, baseMoney = false,
-    upOrder = "Urutan Pasang", upMaxLevel = 0, upDelay = 0.5,
     placementTimed = true,
     sellTimed = true,
     abilityTimed = true,
@@ -1626,7 +1626,7 @@ local Cfg = {
 local State = {
     recArmed = false, macroPlay = false, autoDiff = false, autoReplay = false,
     autoReturn = false, returnAfterX = false, webhook = false, autoWalk = false,
-    telemetry = false, autoSkipWave = false, autoAbility = false, manualUpgrade = false,
+    telemetry = false, autoSkipWave = false, autoAbility = false,
     autoFollow = false,
 }
 local tokens = {}
@@ -2956,16 +2956,32 @@ function RT.myUnitList()
 end
 do
     local label, scanAt = nil, 0
-    local function parseWave(t)
-        t = tostring(t or ""):gsub("<[^>]+>", "")
-        local n = t:match("^%s*[Ww][Aa][Vv][Ee]%s*:?%s*(%d+)")
-        return n and tonumber(n) or nil
+    -- Teks wave di layar: "Wave 5", "Wave: 5", "Round 5", atau "5/40" / "5" pada label yang
+    -- nama / induknya mengandung "wave" atau "round".
+    local function parseWave(d)
+        local t = tostring(guiText(d) or ""):gsub("<[^>]+>", "")
+        local low = t:lower()
+        -- mis. "Level 6: Wave 8 / 45", "Wave 8", "Round 8"
+        local n = low:match("wave%s*:?%s*(%d+)") or low:match("round%s*:?%s*(%d+)")
+        if n then return tonumber(n) end
+        local path = d:GetFullName():lower()
+        if (path:find("wave", 1, true) or path:find("round", 1, true)) and not path:find("button", 1, true) then
+            n = low:match("^%s*(%d+)%s*/%s*%d+%s*$") or low:match("^%s*(%d+)%s*$")
+            if n then return tonumber(n) end
+        end
+        return nil
     end
     function RT.waveNow()
+        -- sumber utama: atribut "Round" di context match (sama dengan "Wave N / 45" di layar)
+        local m = currentMap
+        if m and m.Parent then
+            local okR, r = pcall(function() return tonumber(m:GetAttribute("Round")) end)
+            if okR and r then return r end
+        end
         local v = readStat("Wave")
         if v then return v end
         if label and label.Parent and guiShown(label) then
-            local n = parseWave(guiText(label))
+            local n = parseWave(label)
             if n then return n end
         end
         label = nil
@@ -2973,9 +2989,12 @@ do
             scanAt = os.clock()
             local pg = LocalPlayer:FindFirstChild("PlayerGui")
             for _, d in ipairs(pg and pg:GetDescendants() or {}) do
-                if d:IsA("TextLabel") and parseWave(d.Text) and guiShown(d) then
-                    label = d
-                    return parseWave(guiText(d))
+                if d:IsA("TextLabel") and guiShown(d) then
+                    local n = parseWave(d)
+                    if n then
+                        label = d
+                        return n
+                    end
                 end
             end
         end
@@ -4691,74 +4710,6 @@ Flag("autoAbility", sMatch:AddToggle("Auto Ability", false, function(v)
     State.autoAbility = v
     abilityLoop(v)
 end), "toggle")
-sMatch:AddLabel("Auto Ability ON = aksi ability di macro dilewati, ability diatur Auto Ability.")
-sMatch:AddDivider()
--- ===== Auto Upgrade Manual (v2.12.0) =====
--- Menaikkan unit satu level per langkah lewat UpgradeUnit (bukan auto upgrade bawaan game).
--- Unit yang auto upgrade game-nya diketahui ON dilewati supaya tidak dobel.
-local Up = { maxed = {}, skipUntil = {}, cashVer = nil }
-MapChanged.Event:Connect(function()
-    table.clear(Up.maxed)
-    table.clear(Up.skipUntil)
-    Up.cashVer = nil
-end)
-local manualUpLoop = bindLoop("manualUpgrade", 0.25, function()
-    if not inMatch() then return end
-    -- cash kurang: tunggu sampai cash berubah
-    if Up.cashVer and PlayerData.cashVersion == Up.cashVer then return end
-    Up.cashVer = nil
-    local r = getRemote("UpgradeUnit")
-    if not (r and r:IsA("RemoteFunction")) then return end
-    local now = os.clock()
-    local maxLv = tonumber(Cfg.upMaxLevel) or 0
-    local pick
-    for _, u in ipairs(RT.myUnitList()) do
-        if not Up.maxed[u.id] and not u.auto and (Up.skipUntil[u.id] or 0) <= now
-            and (maxLv <= 0 or not u.level or u.level < maxLv) then
-            if Cfg.upOrder == "Level Terendah" then
-                if not pick or (u.level or 1) < (pick.level or 1) then pick = u end
-            else
-                pick = u
-                break
-            end
-        end
-    end
-    if not pick then return end
-    local sent, ok, res = pcall(r.InvokeServer, r, pick.id)
-    if sent and ok == true then
-        local lvl = tonumber(res)
-        local mu = RT.MyUnits[pick.id]
-        if mu then mu.level = lvl or ((mu.level or 1) + 1) end
-        RT.UnitLevelUp:Fire(pick.id)
-    elseif sent and ok == false then
-        local m = tostring(res or ""):lower()
-        if m:find("cash", 1, true) or m:find("money", 1, true) or m:find("afford", 1, true) then
-            Up.cashVer = PlayerData.cashVersion
-        elseif m:find("max", 1, true) then
-            Up.maxed[pick.id] = true
-        else
-            notifyOnce("upgrade_msg_" .. m:sub(1, 60), "Upgrade Manual: " .. tostring(res))
-            Up.skipUntil[pick.id] = now + 15
-        end
-    else
-        Up.skipUntil[pick.id] = now + 10
-    end
-    task.wait(math.clamp(tonumber(Cfg.upDelay) or 0.5, 0.1, 5))
-end)
-Flag("manualUpgrade", sMatch:AddToggle("Auto Upgrade Manual", false, function(v)
-    State.manualUpgrade = v
-    manualUpLoop(v)
-end), "toggle")
-Flag("upOrder", sMatch:AddDropdown("Urutan Upgrade", { "Urutan Pasang", "Level Terendah" }, Cfg.upOrder, function(v)
-    Cfg.upOrder = v
-end))
-Flag("upMaxLevel", sMatch:AddInput("Level Maksimal", "0 = tanpa batas", "0", function(t)
-    Cfg.upMaxLevel = math.max(tonumber(t) or 0, 0)
-end, true), "input")
-Flag("upDelay", sMatch:AddSlider("Jeda Upgrade", 0.2, 3, Cfg.upDelay, "s", function(v)
-    Cfg.upDelay = v
-end, 0.1))
-sMatch:AddLabel("Naik 1 level per langkah. Urutan Pasang = unit pertama sampai mentok dulu; Level Terendah = rata ke semua unit. Unit dengan auto upgrade game ON dilewati.")
 sMatch:AddDivider()
 Flag("autoReplay", sMatch:AddToggle("Auto Replay", false, function(v)
     State.autoReplay = v
@@ -5172,7 +5123,6 @@ end, "Export Selected", function()
     end
 end)
 local sRec = tMacro:AddSection("Record / Play", "right")
-sRec:AddLabel("Record merekam: unit, posisi, waktu, wave, cash & harga, auto upgrade (ON/OFF), upgrade manual (level), target, ability, sell.")
 recordToggle = sRec:AddToggle("Record Macro", false, function(v)
     if v and State.macroPlay then
         notify("Matikan Play Macro dulu")
@@ -5193,27 +5143,10 @@ end), "toggle")
 Flag("tpBeforePlace", sRec:AddToggle("Teleport Before Placing", false, function(v)
     Cfg.teleportBeforePlace = v
 end), "toggle")
-sRec:AddDivider()
-sRec:AddLabel("Dasar penempatan saat Play: semua yang ON harus terpenuhi. Semua OFF = aksi langsung berurutan (cash kurang tetap ditunggu).")
-Flag("baseTime", sRec:AddToggle("Base Time", true, function(v) Cfg.baseTime = v end), "toggle")
-Flag("baseWave", sRec:AddToggle("Base Wave", false, function(v) Cfg.baseWave = v end), "toggle")
-Flag("baseMoney", sRec:AddToggle("Base Money", false, function(v) Cfg.baseMoney = v end), "toggle")
-local waveInfo = sRec:AddLabel("Wave: -")
-task.spawn(function()
-    while alive do
-        pcall(function()
-            if not inMatch() then
-                waveInfo.Text = "Wave: - (belum di match)"
-            else
-                local w = RT.waveNow()
-                waveInfo.Text = w and ("Wave terbaca: " .. w)
-                    or "Wave tidak terbaca: Base Wave memakai waktu (Time) sebagai gantinya"
-            end
-        end)
-        task.wait(2)
-    end
-end)
-sRec:AddLabel("Cash kurang = menunggu di posisi sama. Setiap unit digeser sedikit (Placement Spread); kalau ditolak, dicoba lagi dengan geseran baru.")
+local sBase = tMacro:AddSection("Unit Placement Based", "right")
+Flag("baseTime", sBase:AddToggle("Base Time", true, function(v) Cfg.baseTime = v end), "toggle")
+Flag("baseWave", sBase:AddToggle("Base Wave", false, function(v) Cfg.baseWave = v end), "toggle")
+Flag("baseMoney", sBase:AddToggle("Base Money", false, function(v) Cfg.baseMoney = v end), "toggle")
 local tAnti = AddTab("Anti Ban")
 local sAnti = tAnti:AddSection("Anti Ban", "left")
 sAnti:AddLabel("Mengurangi pola gerakan robotik. Tidak ada jaminan 100% bebas deteksi.")
