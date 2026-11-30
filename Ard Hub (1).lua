@@ -6,7 +6,7 @@ local Lighting = game:GetService("Lighting")
 local LocalPlayer = Players.LocalPlayer
 local __ok, __err = xpcall(function()
 local TITLE = "Ard Hub"
-local VERSION = "v2.12.3"
+local VERSION = "v2.12.5"
 local FOOTER = "Garden Tower Defense | Ard Hub by Ardhi | " .. VERSION
 local ROOT_DIR = "ArdHub"
 local CONFIG_FILE = ROOT_DIR .. "/config.json"
@@ -2677,7 +2677,6 @@ local function sanitizeActions(list)
             -- v2.12.0: dasar penempatan Wave / Money + status auto upgrade + level upgrade manual
             if type(a.Wave) == "number" then c.Wave = a.Wave end
             if type(a.Cost) == "number" then c.Cost = a.Cost end
-            if type(a.Cash) == "number" then c.Cash = a.Cash end
             if type(a.State) == "boolean" then c.State = a.State end
             if type(a.Level) == "number" then c.Level = a.Level end
             table.insert(out, c)
@@ -2738,7 +2737,7 @@ end
 local encodeMacro
 do
     local ORDER = {
-        "ID", "Type", "Time", "Wave", "Cost", "Cash", "State", "Level", "TargetMode", "Plot",
+        "ID", "Type", "Time", "Wave", "Cost", "State", "Level", "TargetMode", "Plot",
         "Unit", "Position", "CF", "Rotation", "Valid", "PathIndex", "DistanceAlongPath", "Ctx",
     }
     local IN_ORDER = {}
@@ -2885,12 +2884,14 @@ end
 -- ===== Data unit milik pemain + wave (v2.12.0) =====
 -- RT.MyUnits[id] = { kind, level, at, auto }  (dari CreateEntity / Entity_SetLevel / UpgradeUnit / ToggleAutoUpgrade)
 RT.MyUnits = {}
+RT.levelCost = {}   -- ["id:level"] = harga upgrade ke level itu (Entity_SetLevel argumen ke-4)
 RT.unitSpent = {}   -- [id] = TotalSpent dari StatMetricBatch (harga taruh + upgrade)
 RT.waveSeen = nil   -- RoundSpawned tertinggi (CreateEntity musuh berbentuk tabel)
 RT.UnitLevelUp = Instance.new("BindableEvent")
 MapChanged.Event:Connect(function()
     table.clear(RT.MyUnits)
     table.clear(RT.unitSpent)
+    table.clear(RT.levelCost)
     RT.waveSeen = nil
 end)
 function RT.onRemoteEvent(name, fn)
@@ -2921,7 +2922,10 @@ end)
 RT.onRemoteEvent("DestroyEntity", function(_, id)
     if tonumber(id) then RT.MyUnits[tonumber(id)] = nil end
 end)
-RT.onRemoteEvent("Entity_SetLevel", function(_, id, level)
+RT.onRemoteEvent("Entity_SetLevel", function(_, id, level, cost)
+    if tonumber(id) and tonumber(level) and tonumber(cost) then
+        RT.levelCost[tonumber(id) .. ":" .. tonumber(level)] = tonumber(cost)
+    end
     local u = tonumber(id) and RT.MyUnits[tonumber(id)]
     if u and tonumber(level) then
         u.level = tonumber(level)
@@ -3159,7 +3163,6 @@ local function recordAction(kind, args, result, at, seq, resAll, cash0)
         fields.Type = kind
         fields.Time = math.max(0, math.floor((at - recBase) + 0.5))
         fields.Wave = RT.waveNow()
-        fields.Cash = cash0 and math.floor(cash0 + 0.5) or nil
         fields._seq = seq
         fields._at = at
         table.insert(recActions, fields)
@@ -3181,7 +3184,11 @@ local function recordAction(kind, args, result, at, seq, resAll, cash0)
                     if c and low and c < low then low = c end
                 end
                 local cost
-                if kind == "PlaceUnit" and id and RT.unitSpent[id] then
+                local lvKey = (kind == "UpgradeUnit" and id and fields.Level) and (id .. ":" .. fields.Level) or nil
+                if lvKey and RT.levelCost[lvKey] then
+                    -- harga persis per level dari server (upgrade beruntun tidak lagi tercampur)
+                    cost = RT.levelCost[lvKey]
+                elseif kind == "PlaceUnit" and id and RT.unitSpent[id] then
                     cost = RT.unitSpent[id]
                 elseif kind == "UpgradeUnit" and id and RT.unitSpent[id] and spent0 and RT.unitSpent[id] > spent0 then
                     cost = RT.unitSpent[id] - spent0
