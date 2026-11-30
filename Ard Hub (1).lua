@@ -6,7 +6,7 @@ local Lighting = game:GetService("Lighting")
 local LocalPlayer = Players.LocalPlayer
 local __ok, __err = xpcall(function()
 local TITLE = "Ard Hub"
-local VERSION = "v2.12.5"
+local VERSION = "v2.12.7"
 local FOOTER = "Garden Tower Defense | Ard Hub by Ardhi | " .. VERSION
 local ROOT_DIR = "ArdHub"
 local CONFIG_FILE = ROOT_DIR .. "/config.json"
@@ -2884,7 +2884,8 @@ end
 -- ===== Data unit milik pemain + wave (v2.12.0) =====
 -- RT.MyUnits[id] = { kind, level, at, auto }  (dari CreateEntity / Entity_SetLevel / UpgradeUnit / ToggleAutoUpgrade)
 RT.MyUnits = {}
-RT.levelCost = {}   -- ["id:level"] = harga upgrade ke level itu (Entity_SetLevel argumen ke-4)
+RT.levelCost = {}   -- ["id:level"] = TOTAL biaya upgrade sampai level itu (Entity_SetLevel argumen ke-4, kumulatif)
+RT.firstSpent = {}  -- [id] = TotalSpent pertama setelah unit ditaruh = harga taruh saja
 RT.unitSpent = {}   -- [id] = TotalSpent dari StatMetricBatch (harga taruh + upgrade)
 RT.waveSeen = nil   -- RoundSpawned tertinggi (CreateEntity musuh berbentuk tabel)
 RT.UnitLevelUp = Instance.new("BindableEvent")
@@ -2892,6 +2893,7 @@ MapChanged.Event:Connect(function()
     table.clear(RT.MyUnits)
     table.clear(RT.unitSpent)
     table.clear(RT.levelCost)
+    table.clear(RT.firstSpent)
     RT.waveSeen = nil
 end)
 function RT.onRemoteEvent(name, fn)
@@ -2937,6 +2939,7 @@ RT.onRemoteEvent("StatMetricBatch", function(_, list)
     for _, e in ipairs(list) do
         if type(e) == "table" and e[2] == "TotalSpent" and tonumber(e[1]) and tonumber(e[3]) then
             RT.unitSpent[tonumber(e[1])] = tonumber(e[3])
+            if RT.firstSpent[tonumber(e[1])] == nil then RT.firstSpent[tonumber(e[1])] = tonumber(e[3]) end
         end
     end
 end)
@@ -3185,11 +3188,17 @@ local function recordAction(kind, args, result, at, seq, resAll, cash0)
                 end
                 local cost
                 local lvKey = (kind == "UpgradeUnit" and id and fields.Level) and (id .. ":" .. fields.Level) or nil
-                if lvKey and RT.levelCost[lvKey] then
-                    -- harga persis per level dari server (upgrade beruntun tidak lagi tercampur)
-                    cost = RT.levelCost[lvKey]
-                elseif kind == "PlaceUnit" and id and RT.unitSpent[id] then
-                    cost = RT.unitSpent[id]
+                local prevTotal = nil
+                if lvKey then
+                    -- level 2 dihitung dari 0; level lain dari total level sebelumnya
+                    prevTotal = (fields.Level <= 2) and 0 or RT.levelCost[id .. ":" .. (fields.Level - 1)]
+                end
+                if lvKey and RT.levelCost[lvKey] and prevTotal then
+                    -- server mengirim total kumulatif: harga level ini = total sekarang - total level sebelumnya
+                    cost = RT.levelCost[lvKey] - prevTotal
+                elseif kind == "PlaceUnit" and id and (RT.firstSpent[id] or RT.unitSpent[id]) then
+                    -- angka pertama saja: upgrade / auto upgrade sesaat setelah ditaruh tidak ikut terhitung
+                    cost = RT.firstSpent[id] or RT.unitSpent[id]
                 elseif kind == "UpgradeUnit" and id and RT.unitSpent[id] and spent0 and RT.unitSpent[id] > spent0 then
                     cost = RT.unitSpent[id] - spent0
                 elseif cash0 and low and cash0 - low > 0 then
