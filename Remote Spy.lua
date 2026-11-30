@@ -1,6 +1,8 @@
 --[[
-    Ard Hub Remote Spy  (v1.3.0)
+    Ard Hub Remote Spy  (v1.3.1)
     v1.3.0: tombol minimize (–/+): jendela mengecil jadi bar judul, log tetap berjalan.
+    v1.3.1: saat log penuh, baris MASUK (IN) yang paling lama dibuang duluan, jadi FIRE / INVOKE
+            dari klik kamu tidak hilang tertimpa remote masuk yang ramai.
     Mencatat remote di game mana pun, untuk membantu membuat script.
 
     - KELUAR (HP -> server): FireServer / InvokeServer, lewat hook yang hanya MENCATAT lalu meneruskan
@@ -334,7 +336,12 @@ local function record(kind, remote, args, results)
         entries[#entries + 1] = e
         queue[#queue + 1] = e
         if #entries > MAX_ROWS then
-            local old = table.remove(entries, 1)
+            -- buang baris IN tertua dulu; FIRE / INVOKE baru dibuang kalau semuanya keluar
+            local drop = 1
+            for i, x in ipairs(entries) do
+                if x.kind == "IN" then drop = i break end
+            end
+            local old = table.remove(entries, drop)
             if old.row then old.row:Destroy() old.row = nil end
             if selected == old then selected = nil end
         end
