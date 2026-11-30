@@ -1,5 +1,6 @@
 --[[
-    Ard Hub Remote Spy  (v1.2.0)
+    Ard Hub Remote Spy  (v1.3.0)
+    v1.3.0: tombol minimize (–/+): jendela mengecil jadi bar judul, log tetap berjalan.
     Mencatat remote di game mana pun, untuk membantu membuat script.
 
     - KELUAR (HP -> server): FireServer / InvokeServer, lewat hook yang hanya MENCATAT lalu meneruskan
@@ -275,6 +276,7 @@ local function button(text, w, primary)
 end
 -- dari kanan ke kiri
 local closeBtn = button("Tutup", 56, false)
+local minBtn = button("–", 30, false)
 local clearBtn = button("Bersih", 60, false)
 local copyBtn = button("Salin", 56, true)
 local pauseBtn = button("Jeda", 50, false)
@@ -568,11 +570,13 @@ do -- geser lewat bagian atas
         end
     end)
 end
+local gripRef
 do -- ubah ukuran lewat sudut kanan bawah
     local grip = new("TextLabel", {
         Size = UDim2.new(0, 22, 0, 22), Position = UDim2.new(1, -22, 1, -22), BackgroundTransparency = 1,
         Text = "◢", TextColor3 = C.muted, TextSize = 16, Font = Enum.Font.Code, Active = true, ZIndex = 5, Parent = box,
     })
+    gripRef = grip
     local resizing, startPos, startSize
     grip.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -589,6 +593,24 @@ do -- ubah ukuran lewat sudut kanan bawah
             local view = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
             box.Size = UDim2.new(0, math.clamp(startSize.X + d.X, 480, view.X), 0, math.clamp(startSize.Y + d.Y, 160, view.Y))
         end
+    end)
+end
+do -- minimize: hanya bar judul + tombol –/+ dan Tutup; pencatatan tetap jalan
+    local minimized, fullSize = false, nil
+    local hideWhenMin = { clearBtn, copyBtn, pauseBtn, biggerBtn, smallerBtn, filterBtn, list, hint }
+    minBtn.MouseButton1Click:Connect(function()
+        minimized = not minimized
+        if minimized then
+            fullSize = box.Size
+            box.Size = UDim2.new(0, 300, 0, 36)
+            title.Size = UDim2.new(1, -120, 1, 0)
+        else
+            box.Size = fullSize or UDim2.new(0, 560, 0, 300)
+            title.Size = UDim2.new(1, -420, 1, 0)
+        end
+        for _, g in ipairs(hideWhenMin) do g.Visible = not minimized end
+        if gripRef then gripRef.Visible = not minimized end
+        minBtn.Text = minimized and "+" or "–"
     end)
 end
 
