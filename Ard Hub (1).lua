@@ -6,7 +6,7 @@ local Lighting = game:GetService("Lighting")
 local LocalPlayer = Players.LocalPlayer
 local __ok, __err = xpcall(function()
 local TITLE = "Ard Hub"
-local VERSION = "v2.12.0"
+local VERSION = "v2.12.1"
 local FOOTER = "Garden Tower Defense | Ard Hub by Ardhi | " .. VERSION
 local ROOT_DIR = "ArdHub"
 local CONFIG_FILE = ROOT_DIR .. "/config.json"
@@ -1811,8 +1811,10 @@ local function watchMapSources()
 end
 -- Script dijalankan di tengah match: context yang sudah berisi musuh / unit langsung dianggap match berjalan,
 -- tanpa menunggu remote musuh berikutnya (wave baru).
-local runningAtStart = false
-local function scanRunningMatch()
+-- RT: semua data/fungsi baru v2.12.0 dikumpulkan di satu tabel, supaya jumlah variabel local
+-- di fungsi utama tidak bertambah (batas Luau 200 local per fungsi; compiler executor lama ketat).
+local RT = { running = false }
+function RT.scanRunning()
     if isMatchMap(currentMap) and not matchOver then return end
     local folder = workspace:FindFirstChild("Contexts")
     if not folder then return end
@@ -1831,7 +1833,7 @@ local function scanRunningMatch()
                 knownMaps[c] = true
                 onMapSeen(c)
                 markMatch(c)
-                runningAtStart = true
+                RT.running = true
                 return
             end
         end
@@ -1841,7 +1843,7 @@ task.spawn(function()
     while alive do
         pcall(watchContexts)
         pcall(watchMapSources)
-        pcall(scanRunningMatch)
+        pcall(RT.scanRunning)
         task.wait(2)
     end
 end)
@@ -2821,10 +2823,6 @@ local function callRemote(key, ...)
     end
     return false
 end
-local function callWithArgs(key, args)
-    if type(args) ~= "table" then return false end
-    return callRemote(key, table.unpack(args, 1, args.n or #args))
-end
 local function nums(s)
     local t = {}
     if type(s) == "string" then
@@ -2885,17 +2883,17 @@ local function rebuildKinds()
     end
 end
 -- ===== Data unit milik pemain + wave (v2.12.0) =====
--- MyUnits[id] = { kind, level, at, auto }  (dari CreateEntity / Entity_SetLevel / UpgradeUnit / ToggleAutoUpgrade)
-local MyUnits = {}
-local unitSpent = {}   -- [id] = TotalSpent dari StatMetricBatch (harga taruh + upgrade)
-local waveSeen = nil   -- RoundSpawned tertinggi (CreateEntity musuh berbentuk tabel)
-local UnitLevelUp = Instance.new("BindableEvent")
+-- RT.MyUnits[id] = { kind, level, at, auto }  (dari CreateEntity / Entity_SetLevel / UpgradeUnit / ToggleAutoUpgrade)
+RT.MyUnits = {}
+RT.unitSpent = {}   -- [id] = TotalSpent dari StatMetricBatch (harga taruh + upgrade)
+RT.waveSeen = nil   -- RoundSpawned tertinggi (CreateEntity musuh berbentuk tabel)
+RT.UnitLevelUp = Instance.new("BindableEvent")
 MapChanged.Event:Connect(function()
-    table.clear(MyUnits)
-    table.clear(unitSpent)
-    waveSeen = nil
+    table.clear(RT.MyUnits)
+    table.clear(RT.unitSpent)
+    RT.waveSeen = nil
 end)
-local function onRemoteEvent(name, fn)
+function RT.onRemoteEvent(name, fn)
     task.spawn(function()
         for _ = 1, 40 do
             if not alive then return end
@@ -2911,38 +2909,38 @@ local function onRemoteEvent(name, fn)
         end
     end)
 end
-onRemoteEvent("CreateEntity", function(_, kind, data)
+RT.onRemoteEvent("CreateEntity", function(_, kind, data)
     if type(kind) ~= "string" or type(data) ~= "table" then return end
     if kind:find("^unit_") and data.Owner == LocalPlayer and tonumber(data.ID) then
-        MyUnits[tonumber(data.ID)] = { kind = kind, level = tonumber(data.Level) or 1, at = os.clock() }
+        RT.MyUnits[tonumber(data.ID)] = { kind = kind, level = tonumber(data.Level) or 1, at = os.clock() }
     elseif kind:find("^enemy_") and tonumber(data.RoundSpawned) then
         local w = tonumber(data.RoundSpawned)
-        if not waveSeen or w > waveSeen then waveSeen = w end
+        if not RT.waveSeen or w > RT.waveSeen then RT.waveSeen = w end
     end
 end)
-onRemoteEvent("DestroyEntity", function(_, id)
-    if tonumber(id) then MyUnits[tonumber(id)] = nil end
+RT.onRemoteEvent("DestroyEntity", function(_, id)
+    if tonumber(id) then RT.MyUnits[tonumber(id)] = nil end
 end)
-onRemoteEvent("Entity_SetLevel", function(_, id, level)
-    local u = tonumber(id) and MyUnits[tonumber(id)]
+RT.onRemoteEvent("Entity_SetLevel", function(_, id, level)
+    local u = tonumber(id) and RT.MyUnits[tonumber(id)]
     if u and tonumber(level) then
         u.level = tonumber(level)
-        UnitLevelUp:Fire(tonumber(id))
+        RT.UnitLevelUp:Fire(tonumber(id))
     end
 end)
-onRemoteEvent("StatMetricBatch", function(_, list)
+RT.onRemoteEvent("StatMetricBatch", function(_, list)
     if type(list) ~= "table" then return end
     for _, e in ipairs(list) do
         if type(e) == "table" and e[2] == "TotalSpent" and tonumber(e[1]) and tonumber(e[3]) then
-            unitSpent[tonumber(e[1])] = tonumber(e[3])
+            RT.unitSpent[tonumber(e[1])] = tonumber(e[3])
         end
     end
 end)
--- daftar unit milikku, urut waktu pasang. Script dijalankan di tengah match (MyUnits kosong):
+-- daftar unit milikku, urut waktu pasang. Script dijalankan di tengah match (RT.MyUnits kosong):
 -- pakai unit yang ada di folder unit (pemiliknya tidak diketahui; unit orang lain ditolak server).
-local function myUnitList()
+function RT.myUnitList()
     local out = {}
-    for id, u in pairs(MyUnits) do
+    for id, u in pairs(RT.MyUnits) do
         out[#out + 1] = { id = id, kind = u.kind, level = u.level, at = u.at, auto = u.auto, known = true }
     end
     if #out == 0 then
@@ -2956,7 +2954,6 @@ local function myUnitList()
     table.sort(out, function(a, b) return (a.at or 0) < (b.at or 0) end)
     return out
 end
-local waveNow
 do
     local label, scanAt = nil, 0
     local function parseWave(t)
@@ -2964,7 +2961,7 @@ do
         local n = t:match("^%s*[Ww][Aa][Vv][Ee]%s*:?%s*(%d+)")
         return n and tonumber(n) or nil
     end
-    function waveNow()
+    function RT.waveNow()
         local v = readStat("Wave")
         if v then return v end
         if label and label.Parent and guiShown(label) then
@@ -2982,7 +2979,7 @@ do
                 end
             end
         end
-        return waveSeen
+        return RT.waveSeen
     end
 end
 local gameStartAt, mapSeenAt = nil, os.clock()
@@ -3142,21 +3139,21 @@ local function recordAction(kind, args, result, at, seq, resAll, cash0)
     if ok and type(fields) == "table" then
         fields.Type = kind
         fields.Time = math.max(0, math.floor((at - recBase) + 0.5))
-        fields.Wave = waveNow()
+        fields.Wave = RT.waveNow()
         fields.Cash = cash0 and math.floor(cash0 + 0.5) or nil
         fields._seq = seq
         fields._at = at
         table.insert(recActions, fields)
-        if kind == "ToggleAutoUpgrade" and fields.ID and MyUnits[fields.ID] and fields.State ~= nil then
-            MyUnits[fields.ID].auto = fields.State
+        if kind == "ToggleAutoUpgrade" and fields.ID and RT.MyUnits[fields.ID] and fields.State ~= nil then
+            RT.MyUnits[fields.ID].auto = fields.State
         end
-        if kind == "UpgradeUnit" and fields.ID and MyUnits[fields.ID] and fields.Level then
-            MyUnits[fields.ID].level = fields.Level
+        if kind == "UpgradeUnit" and fields.ID and RT.MyUnits[fields.ID] and fields.Level then
+            RT.MyUnits[fields.ID].level = fields.Level
         end
         -- harga aksi (untuk dasar Money): TotalSpent unit, atau turunnya cash sesaat setelah aksi
         if kind == "PlaceUnit" or kind == "UpgradeUnit" or kind == "BuyPlot" then
             local id = fields.ID
-            local spent0 = id and unitSpent[id] or nil
+            local spent0 = id and RT.unitSpent[id] or nil
             task.spawn(function()
                 local low = cash0
                 for _ = 1, 15 do
@@ -3165,10 +3162,10 @@ local function recordAction(kind, args, result, at, seq, resAll, cash0)
                     if c and low and c < low then low = c end
                 end
                 local cost
-                if kind == "PlaceUnit" and id and unitSpent[id] then
-                    cost = unitSpent[id]
-                elseif kind == "UpgradeUnit" and id and unitSpent[id] and spent0 and unitSpent[id] > spent0 then
-                    cost = unitSpent[id] - spent0
+                if kind == "PlaceUnit" and id and RT.unitSpent[id] then
+                    cost = RT.unitSpent[id]
+                elseif kind == "UpgradeUnit" and id and RT.unitSpent[id] and spent0 and RT.unitSpent[id] > spent0 then
+                    cost = RT.unitSpent[id] - spent0
                 elseif cash0 and low and cash0 - low > 0 then
                     cost = cash0 - low
                 end
@@ -3341,7 +3338,9 @@ local function randOffset(radius)
     return Vector3.new(math.cos(ang) * d, 0, math.sin(ang) * d)
 end
 local onPlayToggle
-do
+-- blok Play Macro dijalankan sebagai fungsi tersendiri: variabel local-nya tidak ikut menumpuk
+-- di fungsi utama (batas 200 local per fungsi pada compiler executor).
+RT.initPlay = function()
     local CASH_WAIT = 1.5
     local progress = { serial = nil, macro = nil, index = 0, idMap = {}, modes = {} }
     local placeAttempt = 0
@@ -3493,19 +3492,19 @@ do
                 task.wait(0.3)
                 sent, ok, state = invoke(r, id)
             end
-            if sent and ok == true and type(state) == "boolean" and MyUnits[id] then MyUnits[id].auto = state end
+            if sent and ok == true and type(state) == "boolean" and RT.MyUnits[id] then RT.MyUnits[id].auto = state end
         elseif act.Type == "UpgradeUnit" then
             local r = findRemote("RemoteFunctions", GAME.Remotes.UpgradeUnit)
             if not r then return end
             local target = tonumber(act.Level)
             local t0 = os.clock()
             while not ctx.aborted() do
-                local cur = MyUnits[id] and MyUnits[id].level
+                local cur = RT.MyUnits[id] and RT.MyUnits[id].level
                 if target and cur and cur >= target then break end
                 local sent, ok, res = invoke(r, id)
                 if sent and ok == true then
                     local lvl = tonumber(res)
-                    if MyUnits[id] then MyUnits[id].level = lvl or ((cur or 1) + 1) end
+                    if RT.MyUnits[id] then RT.MyUnits[id].level = lvl or ((cur or 1) + 1) end
                     if not target or (lvl and lvl >= target) then break end
                     task.wait(0.2)
                 elseif sent and ok == false and failKind(res) == "cash" then
@@ -3912,11 +3911,11 @@ do
     end
     -- Dasar penempatan: semua toggle yang ON harus terpenuhi; semua OFF = langsung berurutan.
     -- Aksi tanpa data Wave (macro lama) / wave tidak terbaca -> syarat Wave diganti waktu (Time).
-    local function macroNeed(act, elapsed)
+    function RT.macroNeed(act, elapsed)
         local need = {}
         local useTime = Cfg.baseTime
         if Cfg.baseWave then
-            local w = tonumber(act.Wave) and waveNow() or nil
+            local w = tonumber(act.Wave) and RT.waveNow() or nil
             if tonumber(act.Wave) and w then
                 if w < act.Wave then need[#need + 1] = "wave " .. act.Wave .. " (sekarang " .. w .. ")" end
             else
@@ -3960,7 +3959,7 @@ do
             local now = os.clock()
             local voting = currentMap and VoteOpen[currentMap]
             if not midGame and not voting
-                and (runningAtStart or now - mapSeenAt > 8 or (lastEnemyAt > 0 and now - lastEnemyAt < 5)) then
+                and (RT.running or now - mapSeenAt > 8 or (lastEnemyAt > 0 and now - lastEnemyAt < 5)) then
                 midGame, midSince = true, now
                 setPlayStatus("Playing macro: game sudah berjalan, membaca timer...")
             end
@@ -3980,7 +3979,7 @@ do
             if ctx.aborted() then break end
             if i <= progress.index then continue end
             while not ctx.aborted() do
-                local need = macroNeed(act, os.clock() - t0)
+                local need = RT.macroNeed(act, os.clock() - t0)
                 if not need then break end
                 setPlayStatus(string.format("Playing macro: %s  [%d/%d]  %s menunggu %s",
                     tostring(selectedMacro), i, #actions, tostring(act.Type), need))
@@ -4031,8 +4030,9 @@ do
         end)
     end
 end
+RT.initPlay()
 local setLowPerformance, installPlaceWatch, walkLoop
-do
+RT.initPerf = function()
 local origMat = setmetatable({}, { __mode = "k" })
 local lowConn
 local origShadows = nil
@@ -4161,6 +4161,7 @@ MapChanged.Event:Connect(function()
     table.clear(walkPoints)
 end)
 end
+RT.initPerf()
 -- ===== Auto Follow Enemy (logika dari auto_follow_enemy.lua, tanpa UI) =====
 -- Dikendalikan oleh State.autoFollow (toggle "Auto Follow Enemy" di tab Match > Player).
 -- Remote yang dipakai:
@@ -4631,7 +4632,7 @@ tog3 = Flag("speed3x", sMatch:AddToggle("Auto 3x Speed", false, function(v) onSp
 --   "no next wave ..."     -> berhenti sampai wave berikutnya
 --   pesan lain             -> ditampilkan sekali, coba lagi bertahap (maks 30 detik)
 local Ability = { nextTry = {}, back = {}, waveHold = {}, lastOk = {}, cd = {} }
-UnitLevelUp.Event:Connect(function(id)
+RT.UnitLevelUp.Event:Connect(function(id)
     Ability.back[id] = nil
     Ability.nextTry[id] = 0
 end)
@@ -4642,8 +4643,8 @@ local abilityLoop = bindLoop("autoAbility", 0.5, function()
     if not inMatch() then return end
     local r = getRemote("ActivateUnitAbility")
     if not (r and r:IsA("RemoteFunction")) then return end
-    local wave = waveNow()
-    for _, u in ipairs(myUnitList()) do
+    local wave = RT.waveNow()
+    for _, u in ipairs(RT.myUnitList()) do
         if not (alive and State.autoAbility and inMatch()) then return end
         local id = u.id
         local hold = Ability.waveHold[id]
@@ -4711,7 +4712,7 @@ local manualUpLoop = bindLoop("manualUpgrade", 0.25, function()
     local now = os.clock()
     local maxLv = tonumber(Cfg.upMaxLevel) or 0
     local pick
-    for _, u in ipairs(myUnitList()) do
+    for _, u in ipairs(RT.myUnitList()) do
         if not Up.maxed[u.id] and not u.auto and (Up.skipUntil[u.id] or 0) <= now
             and (maxLv <= 0 or not u.level or u.level < maxLv) then
             if Cfg.upOrder == "Level Terendah" then
@@ -4726,9 +4727,9 @@ local manualUpLoop = bindLoop("manualUpgrade", 0.25, function()
     local sent, ok, res = pcall(r.InvokeServer, r, pick.id)
     if sent and ok == true then
         local lvl = tonumber(res)
-        local mu = MyUnits[pick.id]
+        local mu = RT.MyUnits[pick.id]
         if mu then mu.level = lvl or ((mu.level or 1) + 1) end
-        UnitLevelUp:Fire(pick.id)
+        RT.UnitLevelUp:Fire(pick.id)
     elseif sent and ok == false then
         local m = tostring(res or ""):lower()
         if m:find("cash", 1, true) or m:find("money", 1, true) or m:find("afford", 1, true) then
@@ -5204,7 +5205,7 @@ task.spawn(function()
             if not inMatch() then
                 waveInfo.Text = "Wave: - (belum di match)"
             else
-                local w = waveNow()
+                local w = RT.waveNow()
                 waveInfo.Text = w and ("Wave terbaca: " .. w)
                     or "Wave tidak terbaca: Base Wave memakai waktu (Time) sebagai gantinya"
             end
