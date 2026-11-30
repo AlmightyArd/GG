@@ -6,44 +6,64 @@ local Lighting = game:GetService("Lighting")
 local LocalPlayer = Players.LocalPlayer
 local __ok, __err = xpcall(function()
 local TITLE = "Ard Hub"
-local VERSION = "v2.7.5"
+local VERSION = "v2.12.0"
 local FOOTER = "Garden Tower Defense | Ard Hub by Ardhi | " .. VERSION
 local ROOT_DIR = "ArdHub"
 local CONFIG_FILE = ROOT_DIR .. "/config.json"
 local TOGGLE_KEY = Enum.KeyCode.RightControl
+-- Tema "Light Clean" dengan warna brand Ard Hub (design system Ard Hub):
+-- surface putih, surface-alt, ink navy, muted slate, line, brand violet (aksen tunggal), brand-soft.
 local THEME = {
-    bg = Color3.fromRGB(15, 15, 19),
-    side = Color3.fromRGB(12, 12, 15),
-    card = Color3.fromRGB(20, 20, 26),
-    field = Color3.fromRGB(22, 22, 28),
-    stroke = Color3.fromRGB(42, 42, 52),
-    accent = Color3.fromRGB(124, 92, 255),
-    text = Color3.fromRGB(240, 240, 245),
-    muted = Color3.fromRGB(150, 150, 165),
-    off = Color3.fromRGB(42, 42, 52),
-    tabActive = Color3.fromRGB(26, 26, 34),
+    bg = Color3.fromRGB(255, 255, 255),        -- surface
+    side = Color3.fromRGB(241, 245, 249),      -- surface-alt (bar tab)
+    card = Color3.fromRGB(255, 255, 255),      -- kartu
+    field = Color3.fromRGB(241, 245, 249),     -- kolom isian / dropdown
+    stroke = Color3.fromRGB(226, 232, 240),    -- line
+    accent = Color3.fromRGB(109, 40, 217),     -- brand (violet)
+    soft = Color3.fromRGB(237, 233, 254),      -- brand-soft
+    text = Color3.fromRGB(15, 23, 42),         -- ink (navy)
+    label = Color3.fromRGB(51, 65, 85),        -- teks baris
+    muted = Color3.fromRGB(71, 85, 105),       -- muted
+    hint = Color3.fromRGB(148, 163, 184),      -- placeholder
+    off = Color3.fromRGB(203, 213, 225),       -- toggle mati
+    on = Color3.fromRGB(15, 23, 42),           -- toggle hidup (ink)
+    tile = Color3.fromRGB(15, 23, 42),         -- kotak logo
+    tabActive = Color3.fromRGB(255, 255, 255),
 }
-local ICONS = {
-    ["Dashboard API"] = "📡",
-    ["Humanizer"] = "🎲",
-    ["Auto Mode"] = "🤖",
-    ["Macro"] = "🎬",
-    ["Anti Ban"] = "🛡",
-    ["Webhook"] = "🔔",
-    ["Summon"] = "🎁",
-    ["Auto Summon"] = "🎁",
-    ["Currency"] = "💰",
-    ["Match"] = "⚔",
-    ["Player"] = "👤",
-    ["Performance"] = "⚡",
-    ["Lobby"] = "🚪",
-    ["Files"] = "📁",
-    ["Import / Export"] = "🔄",
-    ["Record / Play"] = "🔴",
-    ["Time-Based Settings"] = "⏱",
-    ["Lobby Return"] = "↩",
-    ["Discord Webhook"] = "💬",
+-- Palet Dark Mode (token tema gelap dari design system Ard Hub). Kunci sama dengan THEME.
+-- Setiap peran punya warna yang berbeda di dalam satu palet, supaya warna bisa ditukar balik dengan aman.
+local THEME_LIGHT, THEME_DARK = {}, {
+    bg = Color3.fromRGB(15, 23, 42),           -- surface (gelap)
+    side = Color3.fromRGB(30, 41, 59),         -- surface-alt
+    card = Color3.fromRGB(15, 23, 42),
+    field = Color3.fromRGB(30, 41, 59),
+    stroke = Color3.fromRGB(51, 65, 85),       -- line
+    accent = Color3.fromRGB(167, 139, 250),    -- brand (violet muda)
+    soft = Color3.fromRGB(46, 16, 101),        -- brand-soft
+    text = Color3.fromRGB(248, 250, 252),      -- ink (terang)
+    label = Color3.fromRGB(226, 232, 240),
+    muted = Color3.fromRGB(203, 213, 225),
+    hint = Color3.fromRGB(100, 116, 139),
+    off = Color3.fromRGB(71, 85, 105),
+    on = Color3.fromRGB(248, 250, 252),
+    tile = Color3.fromRGB(15, 23, 42),
+    tabActive = Color3.fromRGB(15, 23, 42),
 }
+for k, v in pairs(THEME) do THEME_LIGHT[k] = v end
+-- Font: Space Grotesk (font brand) tidak ada di Roblox; dipakai Builder Sans, cadangan Gotham.
+local FONTS = {}
+do
+    local function pick(list)
+        for _, n in ipairs(list) do
+            local ok, f = pcall(function() return Enum.Font[n] end)
+            if ok and f then return f end
+        end
+        return Enum.Font.SourceSans
+    end
+    FONTS.regular = pick({ "BuilderSans", "Gotham" })
+    FONTS.medium = pick({ "BuilderSansMedium", "GothamMedium" })
+    FONTS.bold = pick({ "BuilderSansBold", "GothamBold" })
+end
 local function new(class, props)
     local inst = Instance.new(class)
     for k, v in pairs(props) do
@@ -129,6 +149,9 @@ local Flags = {}
 local FlagOrder = {}
 local SavedConfig = jsonDecode(safeRead(CONFIG_FILE)) or {}
 if type(SavedConfig) ~= "table" then SavedConfig = {} end
+if SavedConfig.darkMode ~= false then -- default: Dark Mode
+    for k, v in pairs(THEME_DARK) do THEME[k] = v end
+end
 local configLoading = false
 local saveQueued = false
 local function saveConfigNow()
@@ -158,57 +181,55 @@ local function Flag(name, api, kind)
     api.Changed = queueSave
     return api
 end
-local function makeIcon(parent, icon, position, size)
-    size = size or 16
-    local img = type(icon) == "table" and icon.id or icon
-    if type(img) == "string" and img:find("rbxasset") then
-        local obj = new("ImageLabel", {
-            BackgroundTransparency = 1,
-            Image = img,
-            ImageColor3 = THEME.muted,
-            ScaleType = Enum.ScaleType.Fit,
-            Size = UDim2.new(0, size, 0, size),
-            Position = position,
-            Parent = parent,
-        })
-        if type(icon) == "table" then
-            obj.ImageRectOffset = icon.offset or Vector2.new(0, 0)
-            obj.ImageRectSize = icon.size or Vector2.new(0, 0)
-        end
-        return obj, function(c) obj.ImageColor3 = c end
-    end
-    if type(icon) == "string" and icon ~= "" then
-        local obj = new("TextLabel", {
-            BackgroundTransparency = 1,
-            Text = icon,
-            TextColor3 = THEME.text,
-            TextTransparency = 0.45,
-            Font = Enum.Font.GothamBold,
-            TextSize = size,
-            Size = UDim2.new(0, size, 0, size),
-            Position = position,
-            Parent = parent,
-        })
-        return obj, function(c)
-            obj.TextTransparency = (c == THEME.muted) and 0.45 or 0
-        end
-    end
-    local holder = new("Frame", {
-        BackgroundTransparency = 1,
+-- Logo Ard Hub (huruf A dari tiga titik + titik hub violet), digambar dari Frame karena Roblox tidak bisa memuat SVG.
+-- Koordinat diambil dari ardhub-app-icon.svg (kotak 400, tanda 200 diskalakan 1.3 dan digeser 70).
+local function drawLogo(parent, size, position)
+    local tile = new("Frame", {
         Size = UDim2.new(0, size, 0, size),
-        Position = position,
+        Position = position or UDim2.new(0, 0, 0, 0),
+        BackgroundColor3 = THEME.tile,
+        BorderSizePixel = 0,
         Parent = parent,
     })
-    local ring = new("Frame", {
-        BackgroundTransparency = 1,
-        Size = UDim2.new(0, size - 4, 0, size - 4),
-        Position = UDim2.new(0, 2, 0, 2),
-        BorderSizePixel = 0,
-        Parent = holder,
-    })
-    corner(ring, size)
-    local st = stroke(ring, THEME.muted, 1.5)
-    return holder, function(c) st.Color = c end
+    corner(tile, math.floor(size * 0.23 + 0.5))
+    local function P(cx, cy) return Vector2.new((70 + 1.3 * cx) / 400 * size, (70 + 1.3 * cy) / 400 * size) end
+    local top, bl, br, hub = P(100, 34), P(40, 166), P(160, 166), P(100, 118)
+    local th = math.max(14 * 1.3 / 400 * size, 1.5)
+    local white = Color3.fromRGB(255, 255, 255)
+    for _, seg in ipairs({ { top, bl }, { top, br }, { hub, top }, { hub, bl }, { hub, br } }) do
+        local a, b = seg[1], seg[2]
+        local mid, d = (a + b) / 2, b - a
+        local line = new("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Size = UDim2.new(0, d.Magnitude, 0, th),
+            Position = UDim2.new(0, mid.X, 0, mid.Y),
+            Rotation = math.deg(math.atan2(d.Y, d.X)),
+            BackgroundColor3 = white,
+            BorderSizePixel = 0,
+            Parent = tile,
+        })
+        corner(line, math.ceil(th))
+    end
+    local function dot(p, r, color, ring)
+        local c = new("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Size = UDim2.new(0, r * 2, 0, r * 2),
+            Position = UDim2.new(0, p.X, 0, p.Y),
+            BackgroundColor3 = color,
+            BorderSizePixel = 0,
+            ZIndex = 2,
+            Parent = tile,
+        })
+        corner(c, math.ceil(r * 2))
+        if ring then stroke(c, THEME.tile, math.max(7 * 1.3 / 400 * size, 1)) end
+        return c
+    end
+    local nr = 15 * 1.3 / 400 * size
+    dot(top, nr, white)
+    dot(bl, nr, white)
+    dot(br, nr, white)
+    dot(hub, 22 * 1.3 / 400 * size, Color3.fromRGB(167, 139, 250), true)
+    return tile
 end
 for _, n in ipairs({ "ArdHubGui", "ArdHubBlack", "ArdHubStatus", "ArdHubError" }) do
     pcall(destroyOld, n)
@@ -241,119 +262,271 @@ local Main = new("Frame", {
     ClipsDescendants = true,
     Parent = Gui,
 })
-corner(Main, 6)
+corner(Main, 16)
+do -- Ukuran jendela menyesuaikan layar: paling besar 80% lebar dan 75% tinggi layar (diperkecil merata).
+    local scale = new("UIScale", { Parent = Main })
+    local function fit()
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+        scale.Scale = math.clamp(math.min(vp.X * 0.8 / 600, vp.Y * 0.75 / 340), 0.6, 1)
+    end
+    fit()
+    -- posisi awal di tengah layar (titik acuan jendela tetap pojok kiri atas, seperti versi lama)
+    Main.Position = UDim2.new(0.5, -300 * scale.Scale, 0.5, -170 * scale.Scale)
+    pcall(function()
+        workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fit)
+    end)
+end
 stroke(Main, THEME.stroke, 1)
-local SearchBox, SideList, Pages
+-- SearchBox: kotak cari fitur; TabBar: deretan tab; Pages: isi tab; HubStatus: badge status di kepala jendela
+local SearchBox, TabBar, Pages, HubStatus, ApplyTheme, AddThemeRoot, ThemeToggle
 do
-local TopBar = new("Frame", {
-    Name = "TopBar",
+local HEADER_H = 54
+local Header = new("Frame", {
+    Name = "Header",
     Active = true,
-    Size = UDim2.new(1, 0, 0, 44),
+    Size = UDim2.new(1, 0, 0, HEADER_H),
     BackgroundTransparency = 1,
     Parent = Main,
 })
-local TitleBox = new("Frame", {
-    Active = true,
-    Size = UDim2.new(0, 170, 0, 44),
-    BackgroundColor3 = THEME.side,
-    BorderSizePixel = 0,
-    Parent = TopBar,
-})
-local Title = new("TextLabel", {
-    Size = UDim2.new(1, 0, 1, 0),
+local Logo = drawLogo(Header, 30, UDim2.new(0, 16, 0, 12))
+local TitleLabel = new("TextLabel", {
+    Size = UDim2.new(0, 180, 0, 18),
+    Position = UDim2.new(0, 54, 0, 10),
     BackgroundTransparency = 1,
     Text = TITLE,
     TextColor3 = THEME.text,
-    Font = Enum.Font.Code,
-    TextSize = 20,
-    Parent = TitleBox,
+    Font = FONTS.bold,
+    TextSize = 16,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    Parent = Header,
 })
-new("UIGradient", {
-    Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), THEME.accent),
-    Rotation = 0,
-    Parent = Title,
+local SubLabel = new("TextLabel", {
+    Size = UDim2.new(0, 220, 0, 14),
+    Position = UDim2.new(0, 54, 0, 29),
+    BackgroundTransparency = 1,
+    Text = VERSION .. " · Garden Tower Defense",
+    TextColor3 = THEME.muted,
+    Font = FONTS.medium,
+    TextSize = 11,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    Parent = Header,
 })
-new("Frame", {
-    Size = UDim2.new(1, 0, 0, 1),
-    Position = UDim2.new(0, 0, 1, -1),
-    BackgroundColor3 = THEME.stroke,
+local MinBtn = new("TextButton", {
+    Size = UDim2.new(0, 28, 0, 28),
+    Position = UDim2.new(1, -44, 0, 13),
+    BackgroundColor3 = THEME.side,
     BorderSizePixel = 0,
-    Parent = TopBar,
+    AutoButtonColor = false,
+    Text = "",
+    Parent = Header,
 })
+corner(MinBtn, 8)
+local MinIcon = new("Frame", {
+    Size = UDim2.new(0, 10, 0, 2),
+    Position = UDim2.new(0.5, -5, 0.5, -1),
+    BackgroundColor3 = THEME.muted,
+    BorderSizePixel = 0,
+    Parent = MinBtn,
+})
+corner(MinIcon, 1)
+-- Tombol Dark Mode (ikon lingkaran setengah terisi), di kiri tombol perkecil
+local ThemeBtn = new("TextButton", {
+    Size = UDim2.new(0, 28, 0, 28),
+    Position = UDim2.new(1, -78, 0, 13),
+    BackgroundColor3 = THEME.side,
+    BorderSizePixel = 0,
+    AutoButtonColor = false,
+    Text = "",
+    Parent = Header,
+})
+corner(ThemeBtn, 8)
+do
+    local ring = new("Frame", {
+        Size = UDim2.new(0, 12, 0, 12), Position = UDim2.new(0.5, -6, 0.5, -6),
+        BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = false, Parent = ThemeBtn,
+    })
+    corner(ring, 6)
+    stroke(ring, THEME.muted, 1.5)
+    local half = new("Frame", {
+        Size = UDim2.new(0, 6, 0, 12), Position = UDim2.new(0, 0, 0, 0),
+        BackgroundColor3 = THEME.muted, BorderSizePixel = 0, Parent = ring,
+    })
+    corner(half, 6)
+    new("Frame", { -- meratakan sisi kanan setengah lingkaran
+        Size = UDim2.new(0, 3, 1, 0), Position = UDim2.new(1, -3, 0, 0),
+        BackgroundColor3 = THEME.muted, BorderSizePixel = 0, Parent = half,
+    })
+end
+-- Ganti tema: setiap warna di jendela ditukar ke warna peran yang sama di palet tujuan.
+local themeRoots = { Main }
+local function colorKey(c) return string.format("%d,%d,%d", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5)) end
+ApplyTheme = function(dark)
+    local target = dark and THEME_DARK or THEME_LIGHT
+    local map = {}
+    for k, v in pairs(THEME) do
+        if k ~= "tile" then map[colorKey(v)] = target[k] end -- tile hanya untuk logo (diatur terpisah)
+    end
+    local function swap(o, prop)
+        local ok, c = pcall(function() return o[prop] end)
+        if ok and typeof(c) == "Color3" then
+            local n = map[colorKey(c)]
+            if n then pcall(function() o[prop] = n end) end
+        end
+    end
+    for _, root in ipairs(themeRoots) do
+        for _, o in ipairs(root:GetDescendants()) do
+            if not o:IsDescendantOf(Logo) then
+                if o:IsA("UIStroke") then
+                    swap(o, "Color")
+                elseif o:IsA("GuiObject") then
+                    swap(o, "BackgroundColor3")
+                    if o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") then
+                        swap(o, "TextColor3")
+                        if o:IsA("TextBox") then swap(o, "PlaceholderColor3") end
+                    elseif o:IsA("ScrollingFrame") then
+                        swap(o, "ScrollBarImageColor3")
+                    end
+                end
+            end
+        end
+        if root:IsA("GuiObject") then swap(root, "BackgroundColor3") end
+    end
+    for k, v in pairs(target) do THEME[k] = v end
+    -- kotak logo: di mode gelap diberi warna surface-alt supaya tidak hilang di latar navy
+    Logo.BackgroundColor3 = dark and THEME_DARK.side or THEME_LIGHT.tile
+    for _, d in ipairs(Logo:GetDescendants()) do
+        if d:IsA("UIStroke") then d.Color = Logo.BackgroundColor3 end
+    end
+    for _, c in ipairs(Main:GetChildren()) do
+        if c:IsA("UIStroke") then c.Color = THEME.stroke end
+    end
+end
+AddThemeRoot = function(root) themeRoots[#themeRoots + 1] = root end
+ThemeToggle = { dark = SavedConfig.darkMode ~= false }
+function ThemeToggle:Get() return self.dark end
+function ThemeToggle:Set(v)
+    v = v and true or false
+    if v == self.dark then return end
+    self.dark = v
+    ApplyTheme(v)
+    if self.Changed then self.Changed(v) end
+end
+ThemeBtn.MouseButton1Click:Connect(function() ThemeToggle:Set(not ThemeToggle.dark) end)
+if ThemeToggle.dark then
+    Logo.BackgroundColor3 = THEME_DARK.side
+    for _, d in ipairs(Logo:GetDescendants()) do
+        if d:IsA("UIStroke") then d.Color = THEME_DARK.side end
+    end
+end
+-- badge status: "Lobby" (abu) / "In match" (violet), diperbarui dari bagian game di bawah
+local StatusPill = new("Frame", {
+    AnchorPoint = Vector2.new(1, 0),
+    AutomaticSize = Enum.AutomaticSize.X,
+    Size = UDim2.new(0, 0, 0, 24),
+    Position = UDim2.new(1, -114, 0, 15),
+    BackgroundColor3 = THEME.side,
+    BorderSizePixel = 0,
+    Parent = Header,
+})
+corner(StatusPill, 12)
+new("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10), Parent = StatusPill })
+new("UIListLayout", {
+    FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center,
+    Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, Parent = StatusPill,
+})
+local StatusDot = new("Frame", {
+    Size = UDim2.new(0, 7, 0, 7), BackgroundColor3 = THEME.muted, BorderSizePixel = 0, LayoutOrder = 1, Parent = StatusPill,
+})
+corner(StatusDot, 4)
+local StatusText = new("TextLabel", {
+    AutomaticSize = Enum.AutomaticSize.X,
+    Size = UDim2.new(0, 0, 1, 0),
+    BackgroundTransparency = 1,
+    Text = "Lobby",
+    TextColor3 = THEME.muted,
+    Font = FONTS.bold,
+    TextSize = 11,
+    LayoutOrder = 2,
+    Parent = StatusPill,
+})
+HubStatus = function(text, active)
+    StatusText.Text = text
+    StatusPill.BackgroundColor3 = active and THEME.soft or THEME.side
+    StatusText.TextColor3 = active and THEME.accent or THEME.muted
+    StatusDot.BackgroundColor3 = active and THEME.accent or THEME.muted
+end
+-- kotak cari fitur, di kiri badge status
 local SearchFrame = new("Frame", {
-    Size = UDim2.new(1, -290, 0, 30),
-    Position = UDim2.new(0, 180, 0, 7),
-    BackgroundColor3 = THEME.field,
+    AnchorPoint = Vector2.new(1, 0),
+    Size = UDim2.new(0, 150, 0, 28),
+    Position = UDim2.new(1, -214, 0, 13),
+    BackgroundColor3 = THEME.side,
     BorderSizePixel = 0,
-    Parent = TopBar,
+    Parent = Header,
 })
-corner(SearchFrame, 5)
-stroke(SearchFrame, THEME.stroke, 1)
+corner(SearchFrame, 8)
 local mag = new("Frame", {
-    Size = UDim2.new(0, 11, 0, 11),
-    Position = UDim2.new(0, 11, 0.5, -7),
+    Size = UDim2.new(0, 10, 0, 10),
+    Position = UDim2.new(0, 10, 0.5, -6),
     BackgroundTransparency = 1,
     Parent = SearchFrame,
 })
 corner(mag, 6)
-stroke(mag, THEME.muted, 1.5)
+stroke(mag, THEME.hint, 1.5)
 new("Frame", {
-    Size = UDim2.new(0, 6, 0, 1.5),
-    Position = UDim2.new(0, 19, 0.5, 4),
+    Size = UDim2.new(0, 5, 0, 1.5),
+    Position = UDim2.new(0, 18, 0.5, 4),
     Rotation = 45,
-    BackgroundColor3 = THEME.muted,
+    BackgroundColor3 = THEME.hint,
     BorderSizePixel = 0,
     Parent = SearchFrame,
 })
 SearchBox = new("TextBox", {
-    Size = UDim2.new(1, -44, 1, 0),
-    Position = UDim2.new(0, 36, 0, 0),
+    Size = UDim2.new(1, -36, 1, 0),
+    Position = UDim2.new(0, 30, 0, 0),
     BackgroundTransparency = 1,
     ClearTextOnFocus = false,
-    PlaceholderText = "Search",
-    PlaceholderColor3 = THEME.muted,
+    PlaceholderText = "Cari fitur",
+    PlaceholderColor3 = THEME.hint,
     Text = "",
     TextColor3 = THEME.text,
-    Font = Enum.Font.Code,
-    TextSize = 14,
+    Font = FONTS.regular,
+    TextSize = 12,
     TextXAlignment = Enum.TextXAlignment.Left,
     Parent = SearchFrame,
 })
-local DragHandle = new("Frame", {
-    Active = true,
-    Size = UDim2.new(0, 36, 0, 30),
-    Position = UDim2.new(1, -46, 0, 7),
+-- deretan tab (segmen)
+local TabHolder = new("Frame", {
+    Size = UDim2.new(1, -32, 0, 34),
+    Position = UDim2.new(0, 16, 0, HEADER_H),
+    BackgroundColor3 = THEME.side,
+    BorderSizePixel = 0,
+    Parent = Main,
+})
+corner(TabHolder, 10)
+TabBar = new("Frame", {
+    Size = UDim2.new(1, 0, 1, 0),
     BackgroundTransparency = 1,
-    Parent = TopBar,
+    Parent = TabHolder,
 })
-for k = 0, 2 do
-    new("Frame", {
-        Size = UDim2.new(0, 14, 0, 2),
-        Position = UDim2.new(0.5, -7, 0.5, -6 + k * 5),
-        BackgroundColor3 = THEME.muted,
-        BorderSizePixel = 0,
-        Parent = DragHandle,
-    })
-end
-local MinBtn = new("TextButton", {
-    Size = UDim2.new(0, 30, 0, 30),
-    Position = UDim2.new(1, -84, 0, 7),
-    BackgroundColor3 = THEME.field,
-    BorderSizePixel = 0,
-    AutoButtonColor = false,
-    Text = "",
-    Parent = TopBar,
+new("UIPadding", {
+    PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3), PaddingTop = UDim.new(0, 3), PaddingBottom = UDim.new(0, 3),
+    Parent = TabBar,
 })
-corner(MinBtn, 5)
-stroke(MinBtn, THEME.stroke, 1)
-local MinIcon = new("Frame", {
-    Size = UDim2.new(0, 12, 0, 2),
-    Position = UDim2.new(0.5, -6, 0.5, 3),
-    BackgroundColor3 = THEME.text,
-    BorderSizePixel = 0,
-    Parent = MinBtn,
+new("UIListLayout", {
+    FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 3),
+    SortOrder = Enum.SortOrder.LayoutOrder, Parent = TabBar,
 })
-do
+local PAGES_Y = HEADER_H + 34 + 10
+Pages = new("Frame", {
+    Name = "Pages",
+    Size = UDim2.new(1, -32, 1, -(PAGES_Y + 12)),
+    Position = UDim2.new(0, 16, 0, PAGES_Y),
+    BackgroundTransparency = 1,
+    Parent = Main,
+})
+do -- geser jendela lewat kepala jendela
     local dragging, dragStart, startPos
     local function begin(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
@@ -370,8 +543,7 @@ do
             end)
         end
     end
-    DragHandle.InputBegan:Connect(begin)
-    TitleBox.InputBegan:Connect(begin)
+    Header.InputBegan:Connect(begin)
     UserInputService.InputChanged:Connect(function(input)
         if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
             or input.UserInputType == Enum.UserInputType.Touch) then
@@ -383,53 +555,8 @@ do
         end
     end)
 end
-local Sidebar = new("Frame", {
-    Name = "Sidebar",
-    Size = UDim2.new(0, 170, 1, -66),
-    Position = UDim2.new(0, 0, 0, 44),
-    BackgroundColor3 = THEME.side,
-    BorderSizePixel = 0,
-    Parent = Main,
-})
-new("Frame", {
-    Size = UDim2.new(0, 1, 1, 0),
-    Position = UDim2.new(1, -1, 0, 0),
-    BackgroundColor3 = THEME.stroke,
-    BorderSizePixel = 0,
-    Parent = Sidebar,
-})
-SideList = new("Frame", {
-    Size = UDim2.new(1, -1, 1, 0),
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    Parent = Sidebar,
-})
-new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = SideList })
-new("UIPadding", {
-    PaddingTop = UDim.new(0, 4), PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4),
-    Parent = SideList,
-})
-Pages = new("Frame", {
-    Name = "Pages",
-    Size = UDim2.new(1, -186, 1, -76),
-    Position = UDim2.new(0, 178, 0, 52),
-    BackgroundTransparency = 1,
-    Parent = Main,
-})
-local Footer = new("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 22),
-    Position = UDim2.new(0, 0, 1, -22),
-    BackgroundColor3 = THEME.side,
-    BorderSizePixel = 0,
-    Text = FOOTER,
-    TextColor3 = THEME.muted,
-    Font = Enum.Font.Code,
-    TextSize = 11,
-    Parent = Main,
-})
-local MIN_W, MIN_H = 480, 260
-local MAX_W, MAX_H = 900, 600
-local TOPBAR_H = 44
+local MIN_W, MIN_H = 520, 260
+local MAX_W, MAX_H = 960, 640
 local Grip = new("Frame", {
     Name = "ResizeGrip",
     Size = UDim2.new(0, 20, 0, 20),
@@ -442,10 +569,9 @@ local Grip = new("Frame", {
 for k = 0, 2 do
     new("Frame", {
         Size = UDim2.new(0, 4 + k * 4, 0, 1.5),
-        Position = UDim2.new(1, -(4 + k * 4) - 4, 1, -(4 + (2 - k) * 4) - 2),
-        BackgroundColor3 = THEME.muted,
+        Position = UDim2.new(1, -(4 + k * 4) - 5, 1, -(4 + (2 - k) * 4) - 3),
+        BackgroundColor3 = THEME.off,
         BorderSizePixel = 0,
-        Rotation = 0,
         ZIndex = 21,
         Parent = Grip,
     })
@@ -470,62 +596,52 @@ do
     UserInputService.InputChanged:Connect(function(input)
         if resizing and (input.UserInputType == Enum.UserInputType.MouseMovement
             or input.UserInputType == Enum.UserInputType.Touch) then
-            local d = input.Position - startPos
+            local sc = Main:FindFirstChildOfClass("UIScale")
+            local d = (input.Position - startPos) / ((sc and sc.Scale > 0) and sc.Scale or 1)
             local w = math.clamp(startSize.X + d.X, MIN_W, MAX_W)
             local h = math.clamp(startSize.Y + d.Y, MIN_H, MAX_H)
             Main.Size = UDim2.new(0, w, 0, h)
         end
     end)
 end
+-- Perkecil: jendela menjadi pil kecil (logo + Ard Hub); tekan tombol yang sama untuk membuka lagi.
 local minimized = false
 local savedSize = Main.Size
-local MINI_W, MINI_H = 140, 32
+local MINI_W, MINI_H = 168, 54
 local function setMinimized(v)
     minimized = v
+    local full = { TabHolder, Pages, Grip, SearchFrame, StatusPill, SubLabel, ThemeBtn }
     if v then
         savedSize = Main.Size
-        Sidebar.Visible = false
-        Pages.Visible = false
-        Footer.Visible = false
-        Grip.Visible = false
-        SearchFrame.Visible = false
-        DragHandle.Visible = false
-        TopBar.Size = UDim2.new(1, 0, 0, MINI_H)
-        TitleBox.Size = UDim2.new(0, MINI_W - 34, 0, MINI_H)
-        Title.TextSize = 14
-        MinBtn.Size = UDim2.new(0, 22, 0, 22)
-        MinBtn.Position = UDim2.new(1, -28, 0, 5)
-        MinIcon.Size = UDim2.new(0, 10, 0, 8)
-        MinIcon.Position = UDim2.new(0.5, -5, 0.5, -4)
+        for _, o in ipairs(full) do o.Visible = false end
+        TitleLabel.Position = UDim2.new(0, 54, 0, 18)
+        MinIcon.Size = UDim2.new(0, 10, 0, 10)
+        MinIcon.Position = UDim2.new(0.5, -5, 0.5, -5)
         MinIcon.BackgroundTransparency = 1
-        stroke(MinIcon, THEME.text, 1.5)
+        stroke(MinIcon, THEME.muted, 1.5)
         TweenService:Create(Main, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {
             Size = UDim2.new(0, MINI_W, 0, MINI_H),
         }):Play()
     else
-        TopBar.Size = UDim2.new(1, 0, 0, TOPBAR_H)
-        TitleBox.Size = UDim2.new(0, 170, 0, TOPBAR_H)
-        Title.TextSize = 20
-        MinBtn.Size = UDim2.new(0, 30, 0, 30)
-        MinBtn.Position = UDim2.new(1, -84, 0, 7)
+        TitleLabel.Position = UDim2.new(0, 54, 0, 10)
         for _, c in ipairs(MinIcon:GetChildren()) do
             if c:IsA("UIStroke") then c:Destroy() end
         end
-        MinIcon.Size = UDim2.new(0, 12, 0, 2)
-        MinIcon.Position = UDim2.new(0.5, -6, 0.5, 3)
+        MinIcon.Size = UDim2.new(0, 10, 0, 2)
+        MinIcon.Position = UDim2.new(0.5, -5, 0.5, -1)
         MinIcon.BackgroundTransparency = 0
-        local t = TweenService:Create(Main, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {
-            Size = savedSize,
-        })
+        -- Saat dibuka lagi, jendela kembali ke tengah layar dengan ukuran sebelum di-minimize.
+        local goal = { Size = savedSize }
+        pcall(function()
+            local sc = Main:FindFirstChildOfClass("UIScale")
+            local k = sc and sc.Scale or 1
+            goal.Position = UDim2.new(0.5, -savedSize.X.Offset * k / 2, 0.5, -savedSize.Y.Offset * k / 2)
+        end)
+        local t = TweenService:Create(Main, TweenInfo.new(0.2, Enum.EasingStyle.Quad), goal)
         t:Play()
         t.Completed:Connect(function()
             if not minimized then
-                Sidebar.Visible = true
-                Pages.Visible = true
-                Footer.Visible = true
-                Grip.Visible = true
-                SearchFrame.Visible = true
-                DragHandle.Visible = true
+                for _, o in ipairs(full) do o.Visible = true end
             end
         end)
     end
@@ -564,58 +680,99 @@ end
 SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
     applyFilter(SearchBox.Text)
 end)
+local function resizeTabs()
+    local n = math.max(#Tabs, 1)
+    for _, t in ipairs(Tabs) do
+        t.Button.Size = UDim2.new(1 / n, -3 * (n - 1) / n, 1, 0)
+    end
+end
 local function selectTab(tab)
     for _, t in ipairs(Tabs) do
         local active = (t == tab)
         t.Page.Visible = active
-        t.Bar.Visible = active
         t.Button.BackgroundTransparency = active and 0 or 1
-        t.SetIconColor(active and THEME.accent or THEME.muted)
-        t.Label.TextColor3 = active and THEME.text or THEME.muted
+        t.Shadow.Enabled = active
+        t.Button.TextColor3 = active and THEME.text or THEME.muted
+        t.Button.Font = active and FONTS.bold or FONTS.medium
     end
+end
+-- Panah kecil dari dua garis: dir "down" (v), "up" (^), "right" (>)
+local function makeChevron(parent, position)
+    local holder = new("Frame", {
+        Size = UDim2.new(0, 12, 0, 12), Position = position, BackgroundTransparency = 1, Parent = parent,
+    })
+    local bars = {}
+    for i = 1, 2 do
+        bars[i] = new("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.new(0, 7, 0, 2),
+            BackgroundColor3 = THEME.hint, BorderSizePixel = 0, Parent = holder,
+        })
+        corner(bars[i], 1)
+    end
+    local shapes = {
+        down = { { 4, 6, 45 }, { 8, 6, -45 } },
+        up = { { 4, 6, -45 }, { 8, 6, 45 } },
+        right = { { 6, 4, 45 }, { 6, 8, -45 } },
+    }
+    local function set(dir)
+        for i, sp in ipairs(shapes[dir] or shapes.down) do
+            bars[i].Position = UDim2.new(0, sp[1], 0, sp[2])
+            bars[i].Rotation = sp[3]
+        end
+    end
+    set("down")
+    return holder, set
 end
 local Section = {}
 Section.__index = Section
 function Section:AddToggle(text, default, callback)
     local row = new("TextButton", {
-        Size = UDim2.new(1, 0, 0, 24),
+        Size = UDim2.new(1, 0, 0, 32),
         BackgroundTransparency = 1,
         Text = "",
         AutoButtonColor = false,
         LayoutOrder = nextOrder(),
         Parent = self.Body,
     })
+    new("Frame", {
+        Size = UDim2.new(1, 0, 0, 1),
+        Position = UDim2.new(0, 0, 1, -1),
+        BackgroundColor3 = THEME.side,
+        BorderSizePixel = 0,
+        Parent = row,
+    })
     local label = new("TextLabel", {
-        Size = UDim2.new(1, -44, 1, 0),
+        Size = UDim2.new(1, -48, 1, 0),
         BackgroundTransparency = 1,
         Text = text,
-        TextColor3 = THEME.muted,
-        Font = Enum.Font.Code,
-        TextSize = 12,
+        TextColor3 = THEME.label,
+        Font = FONTS.regular,
+        TextSize = 13,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = row,
     })
     local pill = new("Frame", {
-        Size = UDim2.new(0, 32, 0, 16),
-        Position = UDim2.new(1, -32, 0.5, -8),
+        Size = UDim2.new(0, 34, 0, 20),
+        Position = UDim2.new(1, -34, 0.5, -10),
         BackgroundColor3 = THEME.off,
         BorderSizePixel = 0,
         Parent = row,
     })
-    corner(pill, 8)
+    corner(pill, 10)
     local knob = new("Frame", {
-        Size = UDim2.new(0, 12, 0, 12),
-        Position = UDim2.new(0, 2, 0.5, -6),
-        BackgroundColor3 = Color3.fromRGB(235, 235, 240),
+        Size = UDim2.new(0, 16, 0, 16),
+        Position = UDim2.new(0, 2, 0.5, -8),
+        BackgroundColor3 = THEME.bg,
         BorderSizePixel = 0,
         Parent = pill,
     })
-    corner(knob, 6)
+    corner(knob, 8)
     local state = false
     local api = {}
     local function render(animate)
-        local goalColor = state and THEME.accent or THEME.off
-        local goalPos = state and UDim2.new(1, -14, 0.5, -6) or UDim2.new(0, 2, 0.5, -6)
+        local goalColor = state and THEME.on or THEME.off
+        local goalPos = state and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)
         if animate then
             local info = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
             TweenService:Create(pill, info, { BackgroundColor3 = goalColor }):Play()
@@ -624,7 +781,7 @@ function Section:AddToggle(text, default, callback)
             pill.BackgroundColor3 = goalColor
             knob.Position = goalPos
         end
-        label.TextColor3 = state and THEME.text or THEME.muted
+        label.TextColor3 = state and THEME.text or THEME.label
     end
     function api:Set(v, silent)
         state = v and true or false
@@ -654,7 +811,7 @@ function Section:AddToggle(text, default, callback)
 end
 function Section:AddDivider()
     local row = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 9),
+        Size = UDim2.new(1, 0, 0, 11),
         BackgroundTransparency = 1,
         LayoutOrder = nextOrder(),
         Parent = self.Body,
@@ -671,20 +828,20 @@ end
 local function makeButton(parent, text, size, order)
     local btn = new("TextButton", {
         Size = size,
-        BackgroundColor3 = THEME.field,
+        BackgroundColor3 = THEME.bg,
         BorderSizePixel = 0,
         AutoButtonColor = false,
         Text = text,
-        TextColor3 = THEME.muted,
-        Font = Enum.Font.Code,
+        TextColor3 = THEME.text,
+        Font = FONTS.medium,
         TextSize = 12,
         LayoutOrder = order or 0,
         Parent = parent,
     })
-    corner(btn, 4)
+    corner(btn, 8)
     stroke(btn, THEME.stroke, 1)
-    btn.MouseEnter:Connect(function() btn.TextColor3 = THEME.text end)
-    btn.MouseLeave:Connect(function() btn.TextColor3 = THEME.muted end)
+    btn.MouseEnter:Connect(function() btn.BackgroundColor3 = THEME.side end)
+    btn.MouseLeave:Connect(function() btn.BackgroundColor3 = THEME.bg end)
     return btn
 end
 local function makeFieldHolder(body, title)
@@ -695,19 +852,20 @@ local function makeFieldHolder(body, title)
         LayoutOrder = nextOrder(),
         Parent = body,
     })
-    new("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder, Parent = holder })
-    new("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 16),
+    new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = holder })
+    new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4), Parent = holder })
+    local titleLabel = new("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 15),
         BackgroundTransparency = 1,
         Text = title,
-        TextColor3 = THEME.text,
-        Font = Enum.Font.Code,
-        TextSize = 12,
+        TextColor3 = THEME.muted,
+        Font = FONTS.medium,
+        TextSize = 11,
         TextXAlignment = Enum.TextXAlignment.Left,
         LayoutOrder = 1,
         Parent = holder,
     })
-    return holder
+    return holder, titleLabel
 end
 function Section:AddLabel(text)
     local row = new("TextLabel", {
@@ -716,7 +874,7 @@ function Section:AddLabel(text)
         BackgroundTransparency = 1,
         Text = text,
         TextColor3 = THEME.muted,
-        Font = Enum.Font.Code,
+        Font = FONTS.regular,
         TextSize = 11,
         TextWrapped = true,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -724,29 +882,38 @@ function Section:AddLabel(text)
         LayoutOrder = nextOrder(),
         Parent = self.Body,
     })
+    new("UIPadding", { PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 4), Parent = row })
     table.insert(self.Items, { Row = row, IsDivider = true })
     return row
 end
 function Section:AddButton(text, callback)
-    local btn = makeButton(self.Body, text, UDim2.new(1, 0, 0, 24), nextOrder())
+    local wrap = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 38),
+        BackgroundTransparency = 1,
+        LayoutOrder = nextOrder(),
+        Parent = self.Body,
+    })
+    local btn = makeButton(wrap, text, UDim2.new(1, 0, 0, 30), 0)
+    btn.Position = UDim2.new(0, 0, 0, 4)
     btn.MouseButton1Click:Connect(function()
         task.spawn(function()
             pcall(callback)
         end)
     end)
-    table.insert(self.Items, { Row = btn, Text = text })
+    table.insert(self.Items, { Row = wrap, Text = text })
     return btn
 end
 function Section:AddButtonRow(textA, callbackA, textB, callbackB)
     local row = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 24),
+        Size = UDim2.new(1, 0, 0, 38),
         BackgroundTransparency = 1,
         LayoutOrder = nextOrder(),
         Parent = self.Body,
     })
-    local a = makeButton(row, textA, UDim2.new(0.5, -2, 1, 0), 0)
-    local b = makeButton(row, textB, UDim2.new(0.5, -2, 1, 0), 0)
-    b.Position = UDim2.new(0.5, 2, 0, 0)
+    local a = makeButton(row, textA, UDim2.new(0.5, -4, 0, 30), 0)
+    local b = makeButton(row, textB, UDim2.new(0.5, -4, 0, 30), 0)
+    a.Position = UDim2.new(0, 0, 0, 4)
+    b.Position = UDim2.new(0.5, 4, 0, 4)
     local function run(label, cb, btn)
         task.spawn(function()
             pcall(cb, btn)
@@ -760,23 +927,26 @@ end
 function Section:AddInput(title, placeholder, default, callback, numeric)
     local holder = makeFieldHolder(self.Body, title)
     local box = new("TextBox", {
-        Size = UDim2.new(1, 0, 0, 24),
+        Size = UDim2.new(1, 0, 0, 30),
         BackgroundColor3 = THEME.field,
         BorderSizePixel = 0,
         ClearTextOnFocus = false,
         PlaceholderText = placeholder or "",
-        PlaceholderColor3 = THEME.muted,
+        PlaceholderColor3 = THEME.hint,
         Text = default or "",
         TextColor3 = THEME.text,
-        Font = Enum.Font.Code,
+        Font = FONTS.regular,
         TextSize = 12,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
         LayoutOrder = 2,
         Parent = holder,
     })
-    corner(box, 4)
-    stroke(box, THEME.stroke, 1)
-    new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), Parent = box })
+    corner(box, 8)
+    local st = stroke(box, THEME.stroke, 1)
+    box.Focused:Connect(function() st.Color = THEME.accent end)
+    box.FocusLost:Connect(function() st.Color = THEME.stroke end)
+    new("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10), Parent = box })
     if numeric then
         box:GetPropertyChangedSignal("Text"):Connect(function()
             local filtered = box.Text:gsub("%D", "")
@@ -806,7 +976,7 @@ end
 function Section:AddDropdown(title, options, default, callback)
     local holder = makeFieldHolder(self.Body, title)
     local btn = new("TextButton", {
-        Size = UDim2.new(1, 0, 0, 24),
+        Size = UDim2.new(1, 0, 0, 30),
         BackgroundColor3 = THEME.field,
         BorderSizePixel = 0,
         AutoButtonColor = false,
@@ -814,38 +984,29 @@ function Section:AddDropdown(title, options, default, callback)
         LayoutOrder = 2,
         Parent = holder,
     })
-    corner(btn, 4)
+    corner(btn, 8)
     stroke(btn, THEME.stroke, 1)
     local valueLabel = new("TextLabel", {
-        Size = UDim2.new(1, -28, 1, 0),
-        Position = UDim2.new(0, 8, 0, 0),
+        Size = UDim2.new(1, -36, 1, 0),
+        Position = UDim2.new(0, 10, 0, 0),
         BackgroundTransparency = 1,
         Text = "",
         TextColor3 = THEME.text,
-        Font = Enum.Font.Code,
+        Font = FONTS.regular,
         TextSize = 12,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = btn,
     })
-    local arrow = new("TextLabel", {
-        Size = UDim2.new(0, 16, 0, 16),
-        Position = UDim2.new(1, -22, 0.5, -8),
-        BackgroundTransparency = 1,
-        Text = "v",
-        TextColor3 = THEME.muted,
-        Font = Enum.Font.Code,
-        TextSize = 12,
-        Parent = btn,
-    })
+    local _, setArrow = makeChevron(btn, UDim2.new(1, -22, 0.5, -6))
     -- Daftar pilihan: paling tinggi DROPDOWN_ROWS baris, sisanya di-scroll (tidak memanjang ke bawah).
-    local DROPDOWN_ROWS, ROW_H = 5, 22
+    local DROPDOWN_ROWS, ROW_H = 5, 26
     local list = new("ScrollingFrame", {
         Size = UDim2.new(1, 0, 0, 0),
-        BackgroundColor3 = THEME.field,
+        BackgroundColor3 = THEME.bg,
         BorderSizePixel = 0,
         ScrollBarThickness = 3,
-        ScrollBarImageColor3 = THEME.stroke,
+        ScrollBarImageColor3 = THEME.off,
         ScrollingDirection = Enum.ScrollingDirection.Y,
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         CanvasSize = UDim2.new(0, 0, 0, 0),
@@ -853,15 +1014,18 @@ function Section:AddDropdown(title, options, default, callback)
         LayoutOrder = 3,
         Parent = holder,
     })
-    corner(list, 4)
+    corner(list, 8)
     stroke(list, THEME.stroke, 1)
     new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
-    new("UIPadding", { PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 2), Parent = list })
+    new("UIPadding", {
+        PaddingTop = UDim.new(0, 3), PaddingBottom = UDim.new(0, 3), PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3),
+        Parent = list,
+    })
     local api = {}
     local current = default
     local function close()
         list.Visible = false
-        arrow.Rotation = 0
+        setArrow("down")
     end
     local function setValue(v, silent)
         current = v
@@ -877,23 +1041,26 @@ function Section:AddDropdown(title, options, default, callback)
         for _, c in ipairs(list:GetChildren()) do
             if c:IsA("TextButton") then c:Destroy() end
         end
-        list.Size = UDim2.new(1, 0, 0, math.min(math.max(#opts, 1), DROPDOWN_ROWS) * ROW_H + 4)
+        list.Size = UDim2.new(1, 0, 0, math.min(math.max(#opts, 1), DROPDOWN_ROWS) * ROW_H + 6)
         list.CanvasPosition = Vector2.new(0, 0)
         for i, opt in ipairs(opts) do
             local b = new("TextButton", {
                 Size = UDim2.new(1, -4, 0, ROW_H),
+                BackgroundColor3 = THEME.side,
                 BackgroundTransparency = 1,
                 Text = "  " .. tostring(opt),
-                TextColor3 = THEME.muted,
-                Font = Enum.Font.Code,
+                TextColor3 = THEME.label,
+                Font = FONTS.regular,
                 TextSize = 12,
                 TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
                 AutoButtonColor = false,
                 LayoutOrder = i,
                 Parent = list,
             })
-            b.MouseEnter:Connect(function() b.TextColor3 = THEME.text end)
-            b.MouseLeave:Connect(function() b.TextColor3 = THEME.muted end)
+            corner(b, 6)
+            b.MouseEnter:Connect(function() b.BackgroundTransparency = 0 end)
+            b.MouseLeave:Connect(function() b.BackgroundTransparency = 1 end)
             b.MouseButton1Click:Connect(function()
                 setValue(opt)
                 close()
@@ -904,7 +1071,7 @@ function Section:AddDropdown(title, options, default, callback)
     setValue(default, true)
     btn.MouseButton1Click:Connect(function()
         list.Visible = not list.Visible
-        arrow.Rotation = list.Visible and 180 or 0
+        setArrow(list.Visible and "up" or "down")
     end)
     function api:Set(v, silent) setValue(v, silent) end
     function api:Get() return current end
@@ -913,33 +1080,57 @@ function Section:AddDropdown(title, options, default, callback)
     return api
 end
 function Section:AddSlider(title, min, max, default, suffix, callback, step)
-    local holder = makeFieldHolder(self.Body, title)
+    local holder, titleLabel = makeFieldHolder(self.Body, title)
+    titleLabel.TextColor3 = THEME.label
+    titleLabel.Font = FONTS.regular
+    titleLabel.TextSize = 13
+    titleLabel.Size = UDim2.new(1, -90, 0, 17)
+    -- nilai di kanan judul (judul selebar holder - 90, nilai mengisi 90px sisanya)
+    local valueLabel = new("TextLabel", {
+        Size = UDim2.new(0, 90, 1, 0),
+        Position = UDim2.new(1, 0, 0, 0),
+        BackgroundTransparency = 1,
+        Text = "",
+        TextColor3 = THEME.muted,
+        Font = FONTS.medium,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        Parent = titleLabel,
+    })
+    -- area sentuh 22px, batang 5px di tengahnya
     local bar = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 18),
-        BackgroundColor3 = THEME.off,
-        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 22),
+        BackgroundTransparency = 1,
         Active = true,
         LayoutOrder = 2,
         Parent = holder,
     })
-    corner(bar, 4)
-    stroke(bar, THEME.stroke, 1)
-    local fill = new("Frame", {
-        Size = UDim2.new(0, 0, 1, 0),
-        BackgroundColor3 = THEME.accent,
+    local track = new("Frame", {
+        Size = UDim2.new(1, -16, 0, 5),
+        Position = UDim2.new(0, 8, 0.5, -2),
+        BackgroundColor3 = THEME.stroke,
         BorderSizePixel = 0,
         Parent = bar,
     })
-    corner(fill, 4)
-    local text = new("TextLabel", {
-        Size = UDim2.new(1, 0, 1, 0),
-        BackgroundTransparency = 1,
-        TextColor3 = THEME.text,
-        Font = Enum.Font.Code,
-        TextSize = 11,
-        ZIndex = 2,
-        Parent = bar,
+    corner(track, 3)
+    local fill = new("Frame", {
+        Size = UDim2.new(0, 0, 1, 0),
+        BackgroundColor3 = THEME.on,
+        BorderSizePixel = 0,
+        Parent = track,
     })
+    corner(fill, 3)
+    local knob = new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Size = UDim2.new(0, 16, 0, 16),
+        Position = UDim2.new(0, 0, 0.5, 0),
+        BackgroundColor3 = THEME.bg,
+        BorderSizePixel = 0,
+        ZIndex = 2,
+        Parent = track,
+    })
+    corner(knob, 8)
+    stroke(knob, THEME.on, 2)
     suffix = suffix or ""
     step = (tonumber(step) and step > 0) and step or 1
     local function snap(v)
@@ -954,8 +1145,10 @@ function Section:AddSlider(title, min, max, default, suffix, callback, step)
     local api = {}
     local function render()
         local span = max - min
-        fill.Size = UDim2.new(span > 0 and (value - min) / span or 0, 0, 1, 0)
-        text.Text = show(value) .. suffix .. "/" .. show(max) .. suffix
+        local a = span > 0 and (value - min) / span or 0
+        fill.Size = UDim2.new(a, 0, 1, 0)
+        knob.Position = UDim2.new(a, 0, 0.5, 0)
+        valueLabel.Text = show(value) .. suffix
     end
     render()
     local function apply(v)
@@ -971,7 +1164,7 @@ function Section:AddSlider(title, min, max, default, suffix, callback, step)
         end
     end
     local function setFromX(x)
-        local a = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+        local a = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
         apply(min + a * (max - min))
     end
     local sliding = false
@@ -1013,49 +1206,29 @@ function Tab:AddSection(title, side)
         LayoutOrder = nextOrder(),
         Parent = col,
     })
-    corner(frame, 5)
+    corner(frame, 14)
     stroke(frame, THEME.stroke, 1)
     new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Parent = frame })
     local header = new("TextButton", {
-        Size = UDim2.new(1, 0, 0, 30),
+        Size = UDim2.new(1, 0, 0, 36),
         BackgroundTransparency = 1,
         Text = "",
         AutoButtonColor = false,
         LayoutOrder = 1,
         Parent = frame,
     })
-    local badge = new("Frame", {
-        Size = UDim2.new(0, 22, 0, 22),
-        Position = UDim2.new(0, 8, 0.5, -11),
-        BackgroundColor3 = THEME.accent,
-        BackgroundTransparency = 0.8,
-        BorderSizePixel = 0,
-        Parent = header,
-    })
-    corner(badge, 6)
-    local icon, setIconColor = makeIcon(badge, ICONS[title], UDim2.new(0.5, -8, 0.5, -8), 16)
-    setIconColor(THEME.accent)
     new("TextLabel", {
-        Size = UDim2.new(1, -66, 1, 0),
-        Position = UDim2.new(0, 38, 0, 0),
+        Size = UDim2.new(1, -48, 1, 0),
+        Position = UDim2.new(0, 14, 0, 2),
         BackgroundTransparency = 1,
         Text = title,
         TextColor3 = THEME.text,
-        Font = Enum.Font.Code,
-        TextSize = 14,
+        Font = FONTS.bold,
+        TextSize = 13,
         TextXAlignment = Enum.TextXAlignment.Left,
         Parent = header,
     })
-    local chevron = new("TextLabel", {
-        Size = UDim2.new(0, 20, 0, 20),
-        Position = UDim2.new(1, -26, 0.5, -10),
-        BackgroundTransparency = 1,
-        Text = "v",
-        TextColor3 = THEME.text,
-        Font = Enum.Font.Code,
-        TextSize = 14,
-        Parent = header,
-    })
+    local _, setChevron = makeChevron(header, UDim2.new(1, -28, 0.5, -5))
     local body = new("Frame", {
         Size = UDim2.new(1, 0, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
@@ -1063,17 +1236,17 @@ function Tab:AddSection(title, side)
         LayoutOrder = 2,
         Parent = frame,
     })
-    new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = body })
+    new("UIListLayout", { Padding = UDim.new(0, 0), SortOrder = Enum.SortOrder.LayoutOrder, Parent = body })
     new("UIPadding", {
-        PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8),
-        PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 8),
+        PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14),
+        PaddingTop = UDim.new(0, 0), PaddingBottom = UDim.new(0, 10),
         Parent = body,
     })
     local open = true
     header.MouseButton1Click:Connect(function()
         open = not open
         body.Visible = open
-        TweenService:Create(chevron, TweenInfo.new(0.15), { Rotation = open and 0 or 180 }):Play()
+        setChevron(open and "down" or "right")
     end)
     local sec = setmetatable({ Frame = frame, Body = body, Items = {} }, Section)
     table.insert(Sections, sec)
@@ -1083,79 +1256,69 @@ function AddTab(name)
     tabCount = tabCount + 1
     local btn = new("TextButton", {
         Name = name,
-        Size = UDim2.new(1, 0, 0, 36),
+        Size = UDim2.new(0, 90, 1, 0),
         BackgroundColor3 = THEME.tabActive,
-        BackgroundTransparency = 1,
-        Text = "",
-        AutoButtonColor = false,
-        LayoutOrder = tabCount,
-        Parent = SideList,
-    })
-    corner(btn, 5)
-    local bar = new("Frame", {
-        Size = UDim2.new(0, 3, 0, 18),
-        Position = UDim2.new(0, 0, 0.5, -9),
-        BackgroundColor3 = THEME.accent,
-        BorderSizePixel = 0,
-        Visible = false,
-        Parent = btn,
-    })
-    corner(bar, 2)
-    local _, setIconColor = makeIcon(btn, ICONS[name], UDim2.new(0, 12, 0.5, -8), 16)
-    local label = new("TextLabel", {
-        Size = UDim2.new(1, -44, 1, 0),
-        Position = UDim2.new(0, 38, 0, 0),
         BackgroundTransparency = 1,
         Text = name,
         TextColor3 = THEME.muted,
-        Font = Enum.Font.Code,
-        TextSize = 14,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Parent = btn,
+        Font = FONTS.medium,
+        TextSize = 12,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        AutoButtonColor = false,
+        LayoutOrder = tabCount,
+        Parent = TabBar,
     })
+    corner(btn, 8)
+    local shadow = stroke(btn, THEME.stroke, 1)
+    shadow.Enabled = false
     local page = new("ScrollingFrame", {
         Name = name .. "Page",
         Size = UDim2.new(1, 0, 1, 0),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         ScrollBarThickness = 3,
-        ScrollBarImageColor3 = THEME.stroke,
+        ScrollBarImageColor3 = THEME.off,
         CanvasSize = UDim2.new(0, 0, 0, 300),
         Visible = false,
         Parent = Pages,
     })
     local function column(xScale, xOffset)
         local f = new("Frame", {
-            Size = UDim2.new(0.5, -5, 0, 0),
+            Size = UDim2.new(0.5, -6, 0, 0),
             Position = UDim2.new(xScale, xOffset, 0, 0),
             BackgroundTransparency = 1,
             AutomaticSize = Enum.AutomaticSize.Y,
             Parent = page,
         })
-        new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = f })
+        new("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder, Parent = f })
         return f
     end
     local left = column(0, 0)
-    local right = column(0.5, 3)
+    local right = column(0.5, 6)
     local function updateCanvas()
-        page.CanvasSize = UDim2.new(0, 0, 0, math.max(left.AbsoluteSize.Y, right.AbsoluteSize.Y) + 4)
+        -- AbsoluteSize sudah diperkecil oleh UIScale jendela, sedangkan CanvasSize ikut diperkecil lagi:
+        -- dibagi skala supaya tinggi area scroll pas dengan isinya.
+        local sc = Main:FindFirstChildOfClass("UIScale")
+        local k = (sc and sc.Scale > 0) and sc.Scale or 1
+        page.CanvasSize = UDim2.new(0, 0, 0, math.max(left.AbsoluteSize.Y, right.AbsoluteSize.Y) / k + 6)
     end
     left:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateCanvas)
     right:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateCanvas)
     task.defer(updateCanvas)
     local tab = setmetatable({
-        Name = name, Button = btn, Label = label, Page = page, Bar = bar,
-        Left = left, Right = right, SetIconColor = setIconColor,
+        Name = name, Button = btn, Page = page, Shadow = shadow,
+        Left = left, Right = right,
     }, Tab)
     table.insert(Tabs, tab)
+    resizeTabs()
     btn.MouseButton1Click:Connect(function()
         selectTab(tab)
     end)
     btn.MouseEnter:Connect(function()
-        if not tab.Page.Visible then btn.BackgroundTransparency = 0.6 end
+        if not tab.Page.Visible then btn.TextColor3 = THEME.text end
     end)
     btn.MouseLeave:Connect(function()
-        if not tab.Page.Visible then btn.BackgroundTransparency = 1 end
+        if not tab.Page.Visible then btn.TextColor3 = THEME.muted end
     end)
     if #Tabs == 1 then
         selectTab(tab)
@@ -1183,7 +1346,6 @@ local GAME = {
     TimeLabelHint = "TopbarStandard",
     UnitsFolder = "Towers",
     Remotes = {
-        SkipCutscene = "SkipMapEntryCutscene",
         AutoSkip = "SetAutoSkip",
         Speed = "ChangeTickSpeed",
         Restart = "RestartGame",
@@ -1196,6 +1358,7 @@ local GAME = {
         PlaceUnit = "PlaceUnit",
         BuyPlot = "BuyPlot",
         ToggleAutoUpgrade = "ToggleAutoUpgrade",
+        UpgradeUnit = "UpgradeUnit",
         ChangeTarget = "Entity_ChangeTargetingMode",
         ActivateUnitAbility = "ActivateUnitAbility",
         Sell = "SellUnit",
@@ -1215,6 +1378,7 @@ local GAME = {
             return { ctx.unit, info }
         end,
         ToggleAutoUpgrade = function(act, ctx) return { ctx.id } end,
+        UpgradeUnit = function(act, ctx) return { ctx.id } end,
         ChangeTarget = function(act, ctx) return { ctx.id, ctx.targetMode } end,
         ActivateUnitAbility = function(act, ctx) return { ctx.id } end,
         Sell = function(act, ctx) return { ctx.id } end,
@@ -1247,9 +1411,19 @@ local GAME = {
                 DistanceAlongPath = info.DistanceAlongPath,
             }
         end,
-        ToggleAutoUpgrade = function(args)
+        ToggleAutoUpgrade = function(args, ctx)
             if type(args[1]) ~= "number" then return nil end
-            return { ID = args[1] }
+            -- balasan server: true, <status auto upgrade sesudah ditekan>
+            local all = ctx and ctx.results
+            local state = (all and all[1] == true and type(all[2]) == "boolean") and all[2] or nil
+            return { ID = args[1], State = state }
+        end,
+        UpgradeUnit = function(args, ctx)
+            if type(args[1]) ~= "number" then return nil end
+            -- balasan server: true, <level baru>
+            local all = ctx and ctx.results
+            local lvl = (all and all[1] == true and tonumber(all[2])) or nil
+            return { ID = args[1], Level = lvl }
         end,
         ChangeTarget = function(args)
             -- Bentuk yang diterima: (id, mode) | (id) | (context, id, mode) | (context, id)
@@ -1279,23 +1453,16 @@ local GAME = {
     MapSources = { "PreloadHint", "EnemyDistanceSync", "CreateEntity", "DestroyEntity", "StartDifficultyVote", "StopDifficultyVote", "ReplayLanded" },
     DifficultyIds = {
     },
-    ReapplyPerMatch = true,
-    ReapplyDelay = 2,
     StatNames = {
         Seeds = { "Seeds", "Seed", "Coins", "Money" },
         Wave = { "Wave", "CurrentWave" },
         Cash = { "Cash" },
-        Candy = { "CurrencyHalloween26" },
     },
-    EventCurrency = "CurrencyHalloween26",
-    EventCurrencyTotal = "TotalCurrencyHalloween26Earned",
-    EventEmoji = "🍬",
     SeedsEmoji = "🌱",
     MapNames = {
         map_farm = "Farm",
         map_halloween_event26 = "Halloween Event",
     },
-    EventCurrencyLabel = "Candy",
 }
 local PlayerData = { values = {}, cashVersion = 0 }
 task.spawn(function()
@@ -1363,20 +1530,20 @@ local function readStat(kind)
 end
 local Toast = new("TextLabel", {
     Name = "Toast",
-    Size = UDim2.new(0, 320, 0, 22),
-    Position = UDim2.new(0.5, -160, 1, -50),
-    BackgroundColor3 = THEME.card,
+    Size = UDim2.new(0, 340, 0, 30),
+    Position = UDim2.new(0.5, -170, 1, -44),
+    BackgroundColor3 = THEME.text,
     BorderSizePixel = 0,
     Text = "",
-    TextColor3 = THEME.text,
-    Font = Enum.Font.Code,
+    TextColor3 = THEME.bg,
+    Font = FONTS.medium,
     TextSize = 12,
+    TextWrapped = true,
     Visible = false,
     ZIndex = 30,
     Parent = Main,
 })
-corner(Toast, 4)
-stroke(Toast, THEME.accent, 1)
+corner(Toast, 10)
 local toastToken = 0
 local function notify(text)
     toastToken = toastToken + 1
@@ -1404,6 +1571,7 @@ local StatusGui = new("ScreenGui", {
     IgnoreGuiInset = true,
 })
 setParent(StatusGui)
+AddThemeRoot(StatusGui)
 local StatusBox = new("TextLabel", {
     Name = "PlayStatus",
     AnchorPoint = Vector2.new(0.5, 0),
@@ -1414,13 +1582,13 @@ local StatusBox = new("TextLabel", {
     BorderSizePixel = 0,
     Text = "",
     TextColor3 = THEME.text,
-    Font = Enum.Font.Code,
+    Font = FONTS.medium,
     TextSize = 13,
     Visible = false,
     Parent = StatusGui,
 })
-corner(StatusBox, 5)
-stroke(StatusBox, THEME.accent, 1)
+corner(StatusBox, 12)
+stroke(StatusBox, THEME.stroke, 1)
 new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), Parent = StatusBox })
 local function setPlayStatus(text)
     if text then
@@ -1446,6 +1614,8 @@ local Cfg = {
     telemetryKey = "",
     telemetryInterval = 30,
     matchesBeforeReturn = 1,
+    baseTime = true, baseWave = false, baseMoney = false,
+    upOrder = "Urutan Pasang", upMaxLevel = 0, upDelay = 0.5,
     placementTimed = true,
     sellTimed = true,
     abilityTimed = true,
@@ -1456,7 +1626,7 @@ local Cfg = {
 local State = {
     recArmed = false, macroPlay = false, autoDiff = false, autoReplay = false,
     autoReturn = false, returnAfterX = false, webhook = false, autoWalk = false,
-    telemetry = false, skipCutscene = false, autoSkipWave = false, autoAbility = false,
+    telemetry = false, autoSkipWave = false, autoAbility = false, manualUpgrade = false,
     autoFollow = false,
 }
 local tokens = {}
@@ -1618,8 +1788,10 @@ local function watchMapSources()
                 r.OnClientEvent:Connect(function(first, second, third)
                     if not alive then return end
                     -- Remote musuh aktif = match sedang berjalan, walau script dijalankan di tengah match.
+                    -- CreateEntity musuh kadang dikirim sebagai buffer (bukan tabel) sejak update game terbaru
                     local enemyEvent = (name == "EnemyDistanceSync" and typeof(second) == "buffer")
-                        or (name == "CreateEntity" and type(second) == "string" and type(third) == "table")
+                        or (name == "CreateEntity" and type(second) == "string"
+                            and (type(third) == "table" or typeof(third) == "buffer"))
                     if enemyEvent then
                         if typeof(first) == "Instance" then
                             knownMaps[first] = true
@@ -1628,7 +1800,7 @@ local function watchMapSources()
                         end
                     end
                     if MATCH_EVENTS[name] then markMatch(first) end
-                    if name == "EnemyDistanceSync" then lastEnemyAt = os.clock() end
+                    if name == "EnemyDistanceSync" or (enemyEvent and name == "CreateEntity") then lastEnemyAt = os.clock() end
                     if name == "StartDifficultyVote" and isMapInstance(first) then VoteOpen[first] = true end
                     if name == "StopDifficultyVote" and isMapInstance(first) then VoteOpen[first] = nil end
                     onMapSeen(first)
@@ -1637,10 +1809,39 @@ local function watchMapSources()
         end
     end
 end
+-- Script dijalankan di tengah match: context yang sudah berisi musuh / unit langsung dianggap match berjalan,
+-- tanpa menunggu remote musuh berikutnya (wave baru).
+local runningAtStart = false
+local function scanRunningMatch()
+    if isMatchMap(currentMap) and not matchOver then return end
+    local folder = workspace:FindFirstChild("Contexts")
+    if not folder then return end
+    local towers = workspace:FindFirstChild(GAME.UnitsFolder)
+    local hasTowers = towers and #towers:GetChildren() > 0
+    local list = {}
+    if currentMap and currentMap.Parent == folder then list[1] = currentMap end
+    for _, c in ipairs(folder:GetChildren()) do
+        if c ~= currentMap then list[#list + 1] = c end
+    end
+    for _, c in ipairs(list) do
+        if isMapInstance(c) and not retired[c] then
+            local ent = c:FindFirstChild("Entities")
+            local busy = (ent and #ent:GetChildren() > 0) or (hasTowers and c == currentMap)
+            if busy then
+                knownMaps[c] = true
+                onMapSeen(c)
+                markMatch(c)
+                runningAtStart = true
+                return
+            end
+        end
+    end
+end
 task.spawn(function()
     while alive do
         pcall(watchContexts)
         pcall(watchMapSources)
+        pcall(scanRunningMatch)
         task.wait(2)
     end
 end)
@@ -1865,15 +2066,13 @@ local Session = {
 local function totals()
     return {
         seeds = tonumber(dataGet("TotalSeedsEarned")),
-        candy = tonumber(dataGet(GAME.EventCurrencyTotal)),
     }
 end
 task.defer(function()
     for _ = 1, 30 do
         local t = totals()
         if Session.base.seeds == nil then Session.base.seeds = t.seeds end
-        if Session.base.candy == nil then Session.base.candy = t.candy end
-        if Session.base.seeds and Session.base.candy then break end
+        if Session.base.seeds then break end
         task.wait(2)
     end
 end)
@@ -1957,8 +2156,7 @@ do
         local me = type(data) == "table" and type(data.PlayerData) == "table"
             and data.PlayerData[LocalPlayer.Name] or nil
         local wave = pick(data, { "WavesCleared", "Wave" }) or Session.lastWave
-        local E, S = GAME.EventEmoji, GAME.SeedsEmoji
-        local cur = GAME.EventCurrencyLabel
+        local S = GAME.SeedsEmoji
         local where = {}
         table.insert(where, prettyId(Session.mapId, "map_") or "Unknown map")
         local diff = prettyId(Session.difficulty, "dif_")
@@ -1970,9 +2168,7 @@ do
             fmtNum(me and me.Kills) .. " kills · " .. fmtNum(me and me.DamageDealt) .. " damage",
         }
         local rewards = {}
-        local gotCandy = earnedSince(startSnap or Session.matchStart, "candy")
         local gotSeeds = earnedSince(startSnap or Session.matchStart, "seeds")
-        if gotCandy and gotCandy > 0 then table.insert(rewards, E .. " +" .. fmtNum(gotCandy) .. " " .. cur) end
         if gotSeeds and gotSeeds > 0 then table.insert(rewards, S .. " +" .. fmtNum(gotSeeds) .. " Seeds") end
         if #rewards == 0 then
             for _, t in ipairs(rewardList or Session.rewards) do
@@ -1980,17 +2176,14 @@ do
             end
         end
         local sesSeeds = earnedSince(Session.base, "seeds")
-        local sesCandy = earnedSince(Session.base, "candy")
         local sessionLines = {
             fmtNum(totalMatches) .. " matches · " .. fmtNum(Session.wins) .. " wins",
             S .. " " .. fmtNum(sesSeeds) .. " seeds · " .. perHour(sesSeeds) .. "/hour",
-            E .. " " .. fmtNum(sesCandy) .. " " .. cur:lower() .. " · " .. perHour(sesCandy) .. "/hour",
             "Running " .. fmtTime(os.time() - Session.startedAt),
         }
         local accountLines = {
             "||" .. LocalPlayer.Name .. "||",
             S .. " " .. fmtNum(readStat("Seeds")) .. " seeds",
-            E .. " " .. fmtNum(readStat("Candy")) .. " " .. cur:lower(),
         }
         return {
             title = "Garden Tower Defense",
@@ -2018,19 +2211,16 @@ do
         return "Lobby"
     end
     local function accountText()
-        local E, S = GAME.EventEmoji, GAME.SeedsEmoji
+        local S = GAME.SeedsEmoji
         return table.concat({
             "||" .. LocalPlayer.Name .. "||",
             S .. " " .. fmtNum(readStat("Seeds")) .. " seeds",
-            E .. " " .. fmtNum(readStat("Candy")) .. " " .. GAME.EventCurrencyLabel:lower(),
         }, "\n")
     end
     function buildSummaryEmbed()
-        local E, S = GAME.EventEmoji, GAME.SeedsEmoji
-        local cur = GAME.EventCurrencyLabel
+        local S = GAME.SeedsEmoji
         local decided = Session.wins + Session.losses
         local sesSeeds = earnedSince(Session.base, "seeds")
-        local sesCandy = earnedSince(Session.base, "candy")
         local macroName = selectedMacroRef and selectedMacroRef() or nil
         return {
             title = "Ringkasan Sesi · Garden Tower Defense",
@@ -2048,8 +2238,6 @@ do
                 { name = "Earned", value = table.concat({
                     S .. " " .. fmtNum(sesSeeds) .. " seeds",
                     "· " .. perHour(sesSeeds) .. "/hour",
-                    E .. " " .. fmtNum(sesCandy) .. " " .. cur:lower(),
-                    "· " .. perHour(sesCandy) .. "/hour",
                 }, "\n"), inline = true },
                 { name = "Account", value = accountText(), inline = false },
             },
@@ -2075,7 +2263,7 @@ do
 end
 local Alerts = {
     cfg = {
-        target = false, targetCandy = 0, targetSeeds = 0,
+        target = false, targetSeeds = 0,
         summary = false, summaryMinutes = 60,
     },
     last = {},
@@ -2093,15 +2281,7 @@ task.spawn(function()
         task.wait(30)
         local c = Alerts.cfg
         if c.target then
-            local cur = GAME.EventCurrencyLabel
-            local candy = earnedSince(Session.base, "candy")
             local seeds = earnedSince(Session.base, "seeds")
-            if c.targetCandy > 0 and candy and candy >= c.targetCandy and not Alerts.hit.candy then
-                Alerts.hit.candy = true
-                Alerts.send("target_candy", "🎯 Target " .. cur .. " tercapai",
-                    string.format("Sesi ini sudah mendapat **%d %s** (target %d).", candy, cur, c.targetCandy), 0x2ECC71, true,
-                    Cfg.tagTarget)
-            end
             if c.targetSeeds > 0 and seeds and seeds >= c.targetSeeds and not Alerts.hit.seeds then
                 Alerts.hit.seeds = true
                 Alerts.send("target_seeds", "🎯 Target Seeds tercapai",
@@ -2182,7 +2362,6 @@ local function buildTelemetry(event, matchCtx)
             unitsUsed = me and jsonSafeFlat(me.UsedUnitsThisGame) or nil,
             rewards = rewards,
             seedsGained = earnedSince(startSnap, "seeds"),
-            candyGained = earnedSince(startSnap, "candy"),
         }
     end
     local matchResult = nil
@@ -2202,7 +2381,6 @@ local function buildTelemetry(event, matchCtx)
         seeds = readStat("Seeds"),
         earned = seedsEarned(),
         cash = readStat("Cash"),
-        candy = readStat("Candy"),
         match = {
             count = totalMatches, wins = Session.wins, losses = Session.losses,
             lastResult = Session.lastResult,
@@ -2212,8 +2390,6 @@ local function buildTelemetry(event, matchCtx)
         difficulty = Session.difficulty,
         gamesWon = tonumber(dataGet("GamesWon")),
         seedsTotal = tonumber(dataGet("TotalSeedsEarned")),
-        candyTotal = tonumber(dataGet(GAME.EventCurrencyTotal)),
-        candyLabel = GAME.EventCurrencyLabel,
         result = matchResult,
         event = event or "heartbeat",
         version = VERSION,
@@ -2443,7 +2619,7 @@ local selectedMacro = nil
 selectedMacroRef = function() return selectedMacro end
 local macroDropdown, playToggle, recordToggle
 local KNOWN_TYPES = {
-    PlaceUnit = true, BuyPlot = true, ToggleAutoUpgrade = true,
+    PlaceUnit = true, BuyPlot = true, ToggleAutoUpgrade = true, UpgradeUnit = true,
     ChangeTarget = true, ActivateUnitAbility = true, Sell = true,
 }
 local function ensureDir()
@@ -2496,6 +2672,12 @@ local function sanitizeActions(list)
             if type(a.Unit) == "string" and #a.Unit <= 64 then c.Unit = a.Unit end
             if type(a.Position) == "string" and #a.Position <= 200 then c.Position = a.Position end
             if type(a.CF) == "string" and #a.CF <= 400 then c.CF = a.CF end
+            -- v2.12.0: dasar penempatan Wave / Money + status auto upgrade + level upgrade manual
+            if type(a.Wave) == "number" then c.Wave = a.Wave end
+            if type(a.Cost) == "number" then c.Cost = a.Cost end
+            if type(a.Cash) == "number" then c.Cash = a.Cash end
+            if type(a.State) == "boolean" then c.State = a.State end
+            if type(a.Level) == "number" then c.Level = a.Level end
             table.insert(out, c)
         end
     end
@@ -2554,7 +2736,7 @@ end
 local encodeMacro
 do
     local ORDER = {
-        "ID", "Type", "Time", "TargetMode", "Plot",
+        "ID", "Type", "Time", "Wave", "Cost", "Cash", "State", "Level", "TargetMode", "Plot",
         "Unit", "Position", "CF", "Rotation", "Valid", "PathIndex", "DistanceAlongPath", "Ctx",
     }
     local IN_ORDER = {}
@@ -2702,6 +2884,107 @@ local function rebuildKinds()
         end
     end
 end
+-- ===== Data unit milik pemain + wave (v2.12.0) =====
+-- MyUnits[id] = { kind, level, at, auto }  (dari CreateEntity / Entity_SetLevel / UpgradeUnit / ToggleAutoUpgrade)
+local MyUnits = {}
+local unitSpent = {}   -- [id] = TotalSpent dari StatMetricBatch (harga taruh + upgrade)
+local waveSeen = nil   -- RoundSpawned tertinggi (CreateEntity musuh berbentuk tabel)
+local UnitLevelUp = Instance.new("BindableEvent")
+MapChanged.Event:Connect(function()
+    table.clear(MyUnits)
+    table.clear(unitSpent)
+    waveSeen = nil
+end)
+local function onRemoteEvent(name, fn)
+    task.spawn(function()
+        for _ = 1, 40 do
+            if not alive then return end
+            local f = ReplicatedStorage:FindFirstChild("RemoteEvents")
+            local r = f and f:FindFirstChild(name)
+            if r and r:IsA("RemoteEvent") then
+                r.OnClientEvent:Connect(function(...)
+                    if alive then pcall(fn, ...) end
+                end)
+                return
+            end
+            task.wait(2)
+        end
+    end)
+end
+onRemoteEvent("CreateEntity", function(_, kind, data)
+    if type(kind) ~= "string" or type(data) ~= "table" then return end
+    if kind:find("^unit_") and data.Owner == LocalPlayer and tonumber(data.ID) then
+        MyUnits[tonumber(data.ID)] = { kind = kind, level = tonumber(data.Level) or 1, at = os.clock() }
+    elseif kind:find("^enemy_") and tonumber(data.RoundSpawned) then
+        local w = tonumber(data.RoundSpawned)
+        if not waveSeen or w > waveSeen then waveSeen = w end
+    end
+end)
+onRemoteEvent("DestroyEntity", function(_, id)
+    if tonumber(id) then MyUnits[tonumber(id)] = nil end
+end)
+onRemoteEvent("Entity_SetLevel", function(_, id, level)
+    local u = tonumber(id) and MyUnits[tonumber(id)]
+    if u and tonumber(level) then
+        u.level = tonumber(level)
+        UnitLevelUp:Fire(tonumber(id))
+    end
+end)
+onRemoteEvent("StatMetricBatch", function(_, list)
+    if type(list) ~= "table" then return end
+    for _, e in ipairs(list) do
+        if type(e) == "table" and e[2] == "TotalSpent" and tonumber(e[1]) and tonumber(e[3]) then
+            unitSpent[tonumber(e[1])] = tonumber(e[3])
+        end
+    end
+end)
+-- daftar unit milikku, urut waktu pasang. Script dijalankan di tengah match (MyUnits kosong):
+-- pakai unit yang ada di folder unit (pemiliknya tidak diketahui; unit orang lain ditolak server).
+local function myUnitList()
+    local out = {}
+    for id, u in pairs(MyUnits) do
+        out[#out + 1] = { id = id, kind = u.kind, level = u.level, at = u.at, auto = u.auto, known = true }
+    end
+    if #out == 0 then
+        for i, m in ipairs(getUnits()) do
+            local id = tonumber(m:GetAttribute("ID")) or tonumber(m.Name)
+            if id then
+                out[#out + 1] = { id = id, kind = m:GetAttribute("UnitId") or m.Name, level = tonumber(m:GetAttribute("Level")), at = i }
+            end
+        end
+    end
+    table.sort(out, function(a, b) return (a.at or 0) < (b.at or 0) end)
+    return out
+end
+local waveNow
+do
+    local label, scanAt = nil, 0
+    local function parseWave(t)
+        t = tostring(t or ""):gsub("<[^>]+>", "")
+        local n = t:match("^%s*[Ww][Aa][Vv][Ee]%s*:?%s*(%d+)")
+        return n and tonumber(n) or nil
+    end
+    function waveNow()
+        local v = readStat("Wave")
+        if v then return v end
+        if label and label.Parent and guiShown(label) then
+            local n = parseWave(guiText(label))
+            if n then return n end
+        end
+        label = nil
+        if os.clock() - scanAt >= 3 then
+            scanAt = os.clock()
+            local pg = LocalPlayer:FindFirstChild("PlayerGui")
+            for _, d in ipairs(pg and pg:GetDescendants() or {}) do
+                if d:IsA("TextLabel") and parseWave(d.Text) and guiShown(d) then
+                    label = d
+                    return parseWave(guiText(d))
+                end
+            end
+        end
+        return waveSeen
+    end
+end
 local gameStartAt, mapSeenAt = nil, os.clock()
 local mapSerial = 0
 local GameStarted = Instance.new("BindableEvent")
@@ -2811,9 +3094,6 @@ task.spawn(function()
                     end
                 end
             end
-            if not clockLabel and os.clock() - needSince > 20 then
-                notifyOnce("noclock", "Timer game belum terbaca (isi GAME.TimeLabelName)")
-            end
         else
             needSince, clockDumped = nil, false
         end
@@ -2846,7 +3126,7 @@ local function sameArgs(a, b)
     return true
 end
 local lastRec = nil
-local function recordAction(kind, args, result, at, seq, resAll)
+local function recordAction(kind, args, result, at, seq, resAll, cash0)
     if not recArmed then return end
     if result == false then return end
     local parse = GAME.Parse[kind]
@@ -2862,9 +3142,42 @@ local function recordAction(kind, args, result, at, seq, resAll)
     if ok and type(fields) == "table" then
         fields.Type = kind
         fields.Time = math.max(0, math.floor((at - recBase) + 0.5))
+        fields.Wave = waveNow()
+        fields.Cash = cash0 and math.floor(cash0 + 0.5) or nil
         fields._seq = seq
         fields._at = at
         table.insert(recActions, fields)
+        if kind == "ToggleAutoUpgrade" and fields.ID and MyUnits[fields.ID] and fields.State ~= nil then
+            MyUnits[fields.ID].auto = fields.State
+        end
+        if kind == "UpgradeUnit" and fields.ID and MyUnits[fields.ID] and fields.Level then
+            MyUnits[fields.ID].level = fields.Level
+        end
+        -- harga aksi (untuk dasar Money): TotalSpent unit, atau turunnya cash sesaat setelah aksi
+        if kind == "PlaceUnit" or kind == "UpgradeUnit" or kind == "BuyPlot" then
+            local id = fields.ID
+            local spent0 = id and unitSpent[id] or nil
+            task.spawn(function()
+                local low = cash0
+                for _ = 1, 15 do
+                    task.wait(0.1)
+                    local c = tonumber(PlayerData.values.Cash)
+                    if c and low and c < low then low = c end
+                end
+                local cost
+                if kind == "PlaceUnit" and id and unitSpent[id] then
+                    cost = unitSpent[id]
+                elseif kind == "UpgradeUnit" and id and unitSpent[id] and spent0 and unitSpent[id] > spent0 then
+                    cost = unitSpent[id] - spent0
+                elseif cash0 and low and cash0 - low > 0 then
+                    cost = cash0 - low
+                end
+                if cost and cost > 0 then
+                    fields.Cost = math.floor(cost + 0.5)
+                    autosave()
+                end
+            end)
+        end
         if kind == "PlaceUnit" then
             local wp = actionPosition(fields)
             if wp then addWalkPoint(wp) end
@@ -2905,8 +3218,9 @@ local function observeCall(orig, method, ...)
         recSeq = recSeq + 1
         local seq = recSeq
         local args = table.pack(select(2, ...))
+        local cash0 = tonumber(PlayerData.values.Cash)
         local res = table.pack(callOrig(orig, method, ...))
-        task.spawn(recordAction, kind, args, res[1], at, seq, res)
+        task.spawn(recordAction, kind, args, res[1], at, seq, res, cash0)
         return table.unpack(res, 1, res.n)
     end
     return callOrig(orig, method, ...)
@@ -3090,6 +3404,11 @@ do
         end
         local offset = newOffset(0)
         local tries = 0
+        -- Ditolak karena posisi ("You can't place there!"): ada area plot yang di-bug oleh game
+        -- (bayangan hijau tapi server menolak). Setelah POS_WIDEN_AFTER kali gagal, titik dicari makin jauh
+        -- (sampai POS_WIDEN_MAX stud); kalau POS_SKIP_AFTER detik tetap gagal, unit dilewati supaya macro lanjut.
+        local POS_WIDEN_AFTER, POS_WIDEN_MAX, POS_SKIP_AFTER = 10, 8, 30
+        local posFails, posSince = 0, nil
         while not ctx.aborted() do
             placeAttempt = placeAttempt + 1
             local info = {
@@ -3132,8 +3451,22 @@ do
                     if act.ID then ctx.idMap[act.ID] = false end
                     return "skipped"
                 end
-                setPlayStatus("Playing macro: " .. tostring(act.Unit) .. " ditolak (" .. tostring(res) .. "), mencoba lagi")
-                offset = newOffset(tries)
+                posFails = posFails + 1
+                posSince = posSince or os.clock()
+                if os.clock() - posSince > POS_SKIP_AFTER then
+                    notify("PlaceUnit: " .. tostring(act.Unit) .. " dilewati (" .. tostring(res) .. ")")
+                    if act.ID then ctx.idMap[act.ID] = false end -- upgrade / target unit ini ikut dilewati
+                    return "skipped"
+                end
+                if posFails > POS_WIDEN_AFTER then
+                    local radius = math.min(2 + (posFails - POS_WIDEN_AFTER) * 0.75, POS_WIDEN_MAX)
+                    offset = randOffset(radius)
+                    setPlayStatus(string.format("Playing macro: %s ditolak (%s), mencari titik lain (radius %.1f)",
+                        tostring(act.Unit), tostring(res), radius))
+                else
+                    offset = newOffset(tries)
+                    setPlayStatus("Playing macro: " .. tostring(act.Unit) .. " ditolak (" .. tostring(res) .. "), mencoba lagi")
+                end
                 task.wait(math.min(0.5 + tries * 0.1, 2))
             end
         end
@@ -3149,9 +3482,40 @@ do
         if act.Type == "ToggleAutoUpgrade" then
             local r = findRemote("RemoteFunctions", GAME.Remotes.ToggleAutoUpgrade)
             local sent, ok, state = invoke(r, id)
-            if sent and ok == true and state == false then
+            if act.State ~= nil then
+                -- ikuti status saat direkam (ON / OFF); tekan sekali lagi kalau hasilnya beda
+                if sent and ok == true and type(state) == "boolean" and state ~= act.State then
+                    task.wait(0.3)
+                    sent, ok, state = invoke(r, id)
+                end
+            elseif sent and ok == true and state == false then
+                -- macro lama (tanpa status): tetap dinyalakan seperti versi sebelumnya
                 task.wait(0.3)
-                invoke(r, id)
+                sent, ok, state = invoke(r, id)
+            end
+            if sent and ok == true and type(state) == "boolean" and MyUnits[id] then MyUnits[id].auto = state end
+        elseif act.Type == "UpgradeUnit" then
+            local r = findRemote("RemoteFunctions", GAME.Remotes.UpgradeUnit)
+            if not r then return end
+            local target = tonumber(act.Level)
+            local t0 = os.clock()
+            while not ctx.aborted() do
+                local cur = MyUnits[id] and MyUnits[id].level
+                if target and cur and cur >= target then break end
+                local sent, ok, res = invoke(r, id)
+                if sent and ok == true then
+                    local lvl = tonumber(res)
+                    if MyUnits[id] then MyUnits[id].level = lvl or ((cur or 1) + 1) end
+                    if not target or (lvl and lvl >= target) then break end
+                    task.wait(0.2)
+                elseif sent and ok == false and failKind(res) == "cash" then
+                    if os.clock() - t0 > 120 then break end
+                    setPlayStatus("Playing macro: menunggu cash untuk upgrade unit " .. tostring(id)
+                        .. (target and (" ke level " .. target) or ""))
+                    waitCashChange(ctx, CASH_WAIT * 2)
+                else
+                    break
+                end
             end
         elseif act.Type == "ChangeTarget" then
             local r = findRemote("RemoteEvents", GAME.Remotes.ChangeTarget)
@@ -3192,6 +3556,8 @@ do
             if r and r:IsA("RemoteFunction") then invoke(r, id)
             elseif r then pcall(r.FireServer, r, id) end
         elseif act.Type == "ActivateUnitAbility" then
+            -- Auto Ability ON: ability diatur Auto Ability, aksi ability di macro dilewati (tidak bentrok)
+            if State.autoAbility then return end
             local r = findRemote("RemoteFunctions", GAME.Remotes.ActivateUnitAbility)
             if not r then return end
             local t0 = os.clock()
@@ -3209,11 +3575,20 @@ do
                 end
             end
         elseif act.Type == "BuyPlot" then
+            -- ================= BuyPlot (ditulis ulang, v2.8.0) =================
+            -- Syarat dari server: memegang Corn Scythe, cukup dekat dengan corn, plot sebelahnya sudah terbuka, cash cukup.
+            -- Tanda "sudah cukup dekat" = tombol "Unlock plot" milik game muncul di layar (pengecekan jarak game sendiri).
+            -- Tanda berhasil / dibeli pemain lain = atribut PlotUnlocked pada plot (dari server).
             local r = findRemote("RemoteEvents", GAME.Remotes.BuyPlot)
             if not (r and act.Plot) then return end
-            -- Server hanya menerima BuyPlot kalau: karakter memegang Corn Scythe, berdiri dekat corn,
-            -- dan plot di sebelahnya sudah terbuka. Lokasi corn: <map>.Map.CornPlots.Module (atribut ModuleId).
-            local function findPlotsFolder()
+            local label = "plot " .. tostring(act.Plot)
+            local TIMEOUT = 120          -- detik; lewat ini aksi dilewati
+            local NEIGHBOR_TIMEOUT = 60  -- detik menunggu plot sebelahnya terbuka
+            local WALK_TIMEOUT = 25      -- detik maksimal berjalan ke plot
+
+            -- ---------- data plot ----------
+            local plotsFolder
+            do
                 local roots = {}
                 if currentMap then roots[#roots + 1] = currentMap end
                 local ctxFolder = workspace:FindFirstChild("Contexts")
@@ -3222,301 +3597,342 @@ do
                 end
                 for _, root in ipairs(roots) do
                     local mapF = root:FindFirstChild("Map")
-                    local plots = (mapF and mapF:FindFirstChild("CornPlots")) or root:FindFirstChild("CornPlots", true)
-                    if plots then return plots end
+                    plotsFolder = (mapF and mapF:FindFirstChild("CornPlots")) or root:FindFirstChild("CornPlots", true)
+                    if plotsFolder then break end
                 end
-                return nil
             end
-            local plotsFolder = findPlotsFolder()
             local function findModule(id)
                 for _, mod in ipairs(plotsFolder and plotsFolder:GetChildren() or {}) do
                     if mod:GetAttribute("ModuleId") == id then return mod end
                 end
                 return nil
             end
-            local function isUnlocked(mod)
-                return mod ~= nil and mod:GetAttribute("PlotUnlocked") == true
-            end
             local plot = findModule(act.Plot)
             if not plot then
-                notifyOnce("buyplot_noplot_" .. tostring(act.Plot), "BuyPlot: plot " .. tostring(act.Plot) .. " tidak ditemukan di CornPlots")
-            elseif isUnlocked(plot) then
-                return -- sudah terbuka (oleh kita atau pemain lain)
+                notify("BuyPlot: " .. label .. " tidak ditemukan, dilewati")
+                return
             end
-            local label = "plot " .. tostring(act.Plot)
-            -- Boleh dibeli kalau menyentuh jalur musuh atau ada tetangga yang sudah terbuka
-            -- (sama dengan atribut PlotBuyable; dihitung sendiri juga kalau atributnya telat ter-update).
+            local function isUnlocked(mod) return mod ~= nil and mod:GetAttribute("PlotUnlocked") == true end
+            local function done() return isUnlocked(plot) or not plot.Parent end
+            if done() then return end -- sudah dibeli (oleh akun ini atau pemain lain)
             local function canBuy()
-                if not plot then return true end
-                if plot:GetAttribute("PlotBuyable") == true or plot:GetAttribute("PlotTouchesPath") == true then return true end
+                if plot:GetAttribute("PlotBuyable") == true then return true end
                 for idText in tostring(plot:GetAttribute("PlotNeighbours") or ""):gmatch("%d+") do
                     if isUnlocked(findModule(tonumber(idText))) then return true end
                 end
                 return false
             end
+            local function geometry(mod)
+                local c = mod:GetAttribute("Centre")
+                local okP, pivot = pcall(function() return mod:GetPivot().Position end)
+                if typeof(c) ~= "Vector3" then c = okP and pivot or nil end
+                return c, okP and pivot.Y or (c and c.Y)
+            end
+            local centre, groundY = geometry(plot)
+            if not centre then
+                notify("BuyPlot: posisi " .. label .. " tidak terbaca, dilewati")
+                return
+            end
+            local radius = tonumber(plot:GetAttribute("Radius")) or 15
+            local hx, hz = 8, 8
+            do
+                local size = plot:GetAttribute("Size")
+                if typeof(size) == "Vector2" then hx, hz = size.X / 2, size.Y / 2
+                elseif typeof(size) == "Vector3" then hx, hz = size.X / 2, size.Z / 2 end
+            end
 
-            -- Membaca pesan penolakan dari server (muncul sebagai notifikasi teks di layar).
-            local lastReason, lastReasonAt = nil, 0
-            local function classify(text)
-                local m = tostring(text or ""):lower()
-                if m:find("too far", 1, true) then return "far" end
-                if m:find("scythe", 1, true) then return "scythe" end
-                if m:find("next to it", 1, true) or m:find("unlock a plot", 1, true) then return "neighbor" end
-                if m:find("afford", 1, true) or m:find("not enough", 1, true) or m:find("enough cash", 1, true) then return "cash" end
+            -- ---------- karakter & tombol game ----------
+            local function charParts()
+                local char = LocalPlayer.Character
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                if hum and hrp and hum.Health > 0 then return char, hum, hrp end
                 return nil
             end
-            local msgConn
-            pcall(function()
+            -- Tulisan tombol game sesuai bahasa: Inggris "Unlock plot", Indonesia "Buka plot".
+            -- Tambahkan di sini kalau game memakai bahasa lain.
+            local UNLOCK_TEXTS = { "^unlock plot", "^buka plot" }
+            local function isUnlockText(t)
+                for _, pat in ipairs(UNLOCK_TEXTS) do
+                    if t:find(pat) then return true end
+                end
+                return false
+            end
+            local unlockBtn, lastScan = nil, -1
+            local function unlockButton()
+                if unlockBtn and unlockBtn.Parent and guiShown(unlockBtn) then return unlockBtn end
+                unlockBtn = nil
+                -- memindai seluruh layar berat (apalagi 3 Roblox di 1 HP): paling sering 3x per detik
+                if os.clock() - lastScan < 0.33 then return nil end
+                lastScan = os.clock()
                 local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-                msgConn = pg and pg.DescendantAdded:Connect(function(d)
-                    if not (d:IsA("TextLabel") or d:IsA("TextButton")) then return end
-                    task.defer(function()
-                        local ok, t = pcall(function() return d.ContentText ~= "" and d.ContentText or d.Text end)
-                        local reason = ok and classify(t) or nil
-                        if reason then lastReason, lastReasonAt = reason, os.clock() end
-                    end)
-                end)
-            end)
+                for _, d in ipairs(pg and pg:GetDescendants() or {}) do
+                    if (d:IsA("TextButton") or d:IsA("TextLabel")) and d.Text ~= "" and #d.Text < 60 then
+                        if isUnlockText(guiText(d)) and guiShown(d) then
+                            unlockBtn = d
+                            return d
+                        end
+                    end
+                end
+                return nil
+            end
+            local function shownPrice()
+                -- harga hanya dibaca dari tombol itu sendiri dan label di sebelahnya (bukan seluruh layar)
+                local b = unlockButton()
+                if not b then return nil end
+                local texts = { guiText(b) }
+                for _, c in ipairs(b:GetDescendants()) do
+                    if c:IsA("TextLabel") or c:IsA("TextButton") then texts[#texts + 1] = guiText(c) end
+                end
+                for _, c in ipairs(b.Parent and b.Parent:GetChildren() or {}) do
+                    if c ~= b and (c:IsA("TextLabel") or c:IsA("TextButton")) then texts[#texts + 1] = guiText(c) end
+                end
+                for _, t in ipairs(texts) do
+                    local digits = t:match("%$%s*([%d,%.]+)")
+                    if digits then return tonumber((digits:gsub("[,%.]", ""))) end
+                end
+                return nil
+            end
 
+            -- ---------- scythe ----------
             local equippedByUs = false
-            local function scytheTool(where)
+            local function scytheIn(where)
                 for _, t in ipairs(where and where:GetChildren() or {}) do
                     if t:IsA("Tool") and t.Name:lower():find("scythe", 1, true) then return t end
                 end
                 return nil
             end
-            local function holdScythe(force)
-                local char = LocalPlayer.Character
-                local hum = char and char:FindFirstChildOfClass("Humanoid")
-                if not hum or hum.Health <= 0 then return end
-                local held = scytheTool(char)
-                if held and not force then return end
-                if held and force then
-                    hum:UnequipTools() -- dipegang ulang supaya server pasti menerimanya
+            local function holdScythe(reequip)
+                local char, hum = charParts()
+                if not char then return false end
+                local held = scytheIn(char)
+                if held and not reequip then return true end
+                if held then
+                    hum:UnequipTools()
                     task.wait(0.3)
                 end
-                local tool = scytheTool(LocalPlayer:FindFirstChildOfClass("Backpack")) or held
+                local tool = scytheIn(LocalPlayer:FindFirstChildOfClass("Backpack")) or held
                 if not tool then
                     notifyOnce("buyplot_noscythe", "BuyPlot: Corn Scythe tidak ada di Backpack")
-                    return
+                    return false
                 end
                 hum:EquipTool(tool)
                 equippedByUs = true
                 local w = os.clock()
                 while tool.Parent ~= char and os.clock() - w < 2 do task.wait(0.1) end
+                return tool.Parent == char
             end
 
-            -- Titik berdiri: di tepi corn, di sisi yang menghadap plot tetangga yang SUDAH terbuka
-            -- (tanah yang bisa diinjak). Makin sering "too far", makin dekat ke corn.
-            -- Menuju plot dengan BERJALAN (pathfinding, mengitari corn & PlotWalls).
-            -- Teleport hanya jalan terakhir: server bisa mengembalikan posisi yang dipindah paksa,
-            -- sehingga dari sisi server karakter tetap jauh ("You're too far away from that plot").
-            local WALK_TIMEOUT = 25    -- detik; belum sampai = teleport (jalan terakhir)
-            -- Teleport langsung ke plot supaya cepat (macro tidak terlambat menaruh unit).
-            -- Kalau server menjawab "too far" setelah teleport, percobaan berikutnya untuk plot ini berjalan kaki.
-            local TELEPORT_FIRST = true
-            local useWalk = not TELEPORT_FIRST
-            local PathfindingService = game:GetService("PathfindingService")
-            local lastDistInfo = ""
-            local closer = 0           -- naik tiap kali server bilang "too far"
-            local function plotGeometry(mod)
-                local centre = mod:GetAttribute("Centre")
-                local okPivot, pivot = pcall(function() return mod:GetPivot().Position end)
-                if typeof(centre) ~= "Vector3" then centre = okPivot and pivot or nil end
-                return centre, okPivot and pivot.Y or (centre and centre.Y)
-            end
-            local function standNearPlot()
-                if not (plot and plot.Parent) then return end
-                local hrp = getHRP()
-                local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-                if not (hrp and hum) or hum.Health <= 0 then return end
-                local centre, groundY = plotGeometry(plot)
-                if not centre then return end
-                local size = plot:GetAttribute("Size")
-                local hx, hz = 8, 8
-                if typeof(size) == "Vector2" then hx, hz = size.X / 2, size.Y / 2
-                elseif typeof(size) == "Vector3" then hx, hz = size.X / 2, size.Z / 2 end
-                -- arah: ke tetangga yang sudah terbuka dan paling dekat dengan karakter
-                local dir, bestD
+            -- ---------- titik berdiri ----------
+            -- Di tepi corn, di sisi plot tetangga yang sudah terbuka (tanah yang bisa diinjak),
+            -- dan selalu di dalam Radius plot. "closer" makin besar = makin dekat ke corn.
+            local function standPoint(closer)
+                local _, _, hrp = charParts()
+                local from = hrp and hrp.Position or centre
+                local dir, best
                 for idText in tostring(plot:GetAttribute("PlotNeighbours") or ""):gmatch("%d+") do
                     local nb = findModule(tonumber(idText))
                     if isUnlocked(nb) then
-                        local nc = plotGeometry(nb)
+                        local nc = geometry(nb)
                         if nc then
                             local v = Vector3.new(nc.X - centre.X, 0, nc.Z - centre.Z)
-                            local d = (Vector3.new(nc.X, 0, nc.Z) - Vector3.new(hrp.Position.X, 0, hrp.Position.Z)).Magnitude
-                            if v.Magnitude > 0.1 and (not bestD or d < bestD) then dir, bestD = v.Unit, d end
+                            local d = Vector3.new(nc.X - from.X, 0, nc.Z - from.Z).Magnitude
+                            if v.Magnitude > 0.1 and (not best or d < best) then dir, best = v.Unit, d end
                         end
                     end
                 end
                 if not dir then
-                    local flat = Vector3.new(hrp.Position.X - centre.X, 0, hrp.Position.Z - centre.Z)
-                    dir = flat.Magnitude > 0.1 and flat.Unit or Vector3.new(0, 0, 1)
+                    local v = Vector3.new(from.X - centre.X, 0, from.Z - centre.Z)
+                    dir = v.Magnitude > 0.1 and v.Unit or Vector3.new(0, 0, 1)
                 end
-                -- jarak tepi corn ke arah itu (kotak, bukan lingkaran)
                 local edge = math.min(math.abs(dir.X) > 1e-3 and hx / math.abs(dir.X) or math.huge,
                                       math.abs(dir.Z) > 1e-3 and hz / math.abs(dir.Z) or math.huge)
-                local gap = ({ 2.5, 1.2, 0.3, -1 })[math.min(closer + 1, 4)]
-                local dist = math.max(edge + gap, 2)
-                -- Server menolak kalau karakter di luar jangkauan plot. Atribut Radius tiap plot dipakai
-                -- sebagai batas: jarak (3D) ke Centre dibuat paling jauh Radius - 3.
-                local radius = tonumber(plot:GetAttribute("Radius"))
-                if radius then
-                    local dy = (groundY + 3) - centre.Y
-                    local maxFlat = math.sqrt(math.max((radius - 3) ^ 2 - dy * dy, 4))
-                    dist = math.min(dist, maxFlat)
+                local gap = ({ 2, 1, 0, -1, -2 })[math.clamp(closer + 1, 1, 5)]
+                local dy = (groundY + 3) - centre.Y
+                local maxFlat = math.sqrt(math.max((radius - 3) ^ 2 - dy * dy, 4))
+                local dist = math.clamp(edge + gap, 1.5, maxFlat)
+                return Vector3.new(centre.X, groundY + 3, centre.Z) + dir * dist
+            end
+            local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
+            local function inRange()
+                local _, _, hrp = charParts()
+                return hrp ~= nil and (hrp.Position - centre).Magnitude <= radius - 1.5
+            end
+            local function closeEnough()
+                return unlockButton() ~= nil and inRange()
+            end
+
+            -- ---------- bergerak ke plot ----------
+            -- Teleport dicoba sekali per sesi. Kalau server mengembalikan posisi (teleport ditolak),
+            -- sesi ini seterusnya berjalan kaki tanpa mencoba teleport lagi.
+            local function teleportTo(stand)
+                local _, _, hrp = charParts()
+                if not hrp then return false end
+                hrp.CFrame = CFrame.lookAt(stand, Vector3.new(centre.X, stand.Y, centre.Z))
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                task.wait(0.6)
+                local _, _, hrp2 = charParts()
+                if not hrp2 or flatDist(hrp2.Position, stand) > 6 then
+                    Cfg.plotTeleportRejected = true
+                    return false
                 end
-                local stand = Vector3.new(centre.X, groundY + 3, centre.Z) + dir * dist
-                local function flatDist()
-                    local p = hrp.Position
-                    return Vector3.new(p.X - stand.X, 0, p.Z - stand.Z).Magnitude
-                end
-                local function distInfo()
-                    local d = (hrp.Position - centre).Magnitude
-                    return string.format("jarak %.1f / radius %s", d, radius and string.format("%.1f", radius) or "?")
-                end
-                if flatDist() > 2.5 and not useWalk then
-                    setPlayStatus("Playing macro: teleport ke " .. label)
-                    hrp.CFrame = CFrame.lookAt(stand, Vector3.new(centre.X, stand.Y, centre.Z))
-                    hrp.AssemblyLinearVelocity = Vector3.zero
-                    task.wait(0.3)
-                elseif flatDist() > 2.5 then
-                    setPlayStatus("Playing macro: berjalan ke " .. label)
-                    local deadline = os.clock() + WALK_TIMEOUT
-                    -- 1) jalur pathfinding
-                    local waypoints
-                    pcall(function()
-                        local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
-                        path:ComputeAsync(hrp.Position, stand)
-                        if path.Status == Enum.PathStatus.Success then waypoints = path:GetWaypoints() end
-                    end)
-                    for _, wp in ipairs(waypoints or {}) do
-                        if ctx.aborted() or os.clock() > deadline or flatDist() <= 2.5 or isUnlocked(plot) then break end
-                        State.busyAction = os.clock() + 10
-                        if wp.Action == Enum.PathWaypointAction.Jump then hum.Jump = true end
-                        hum:MoveTo(wp.Position)
-                        local w0 = os.clock()
-                        while os.clock() - w0 < 3 and not ctx.aborted() and not isUnlocked(plot) do
-                            local p = hrp.Position
-                            if Vector3.new(p.X - wp.Position.X, 0, p.Z - wp.Position.Z).Magnitude <= 2 then break end
-                            task.wait(0.1)
-                        end
-                    end
-                    -- 2) sisa jarak: jalan lurus
-                    local lastMove = 0
-                    while flatDist() > 2.5 and os.clock() < deadline and not ctx.aborted() and not isUnlocked(plot) do
-                        State.busyAction = os.clock() + 10
-                        if os.clock() - lastMove >= 1 then
-                            lastMove = os.clock()
-                            hum:MoveTo(stand)
-                        end
+                return true
+            end
+            local function walkTo(stand)
+                local _, hum, hrp = charParts()
+                if not hum then return end
+                setPlayStatus("Playing macro: berjalan ke " .. label)
+                local deadline = os.clock() + WALK_TIMEOUT
+                local function stopHere() return ctx.aborted() or done() or os.clock() > deadline or closeEnough() end
+                local waypoints
+                pcall(function()
+                    local path = game:GetService("PathfindingService"):CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
+                    path:ComputeAsync(hrp.Position, stand)
+                    if path.Status == Enum.PathStatus.Success then waypoints = path:GetWaypoints() end
+                end)
+                for _, wp in ipairs(waypoints or {}) do
+                    if stopHere() or flatDist(hrp.Position, stand) <= 2 then break end
+                    State.busyAction = os.clock() + 10
+                    if wp.Action == Enum.PathWaypointAction.Jump then hum.Jump = true end
+                    hum:MoveTo(wp.Position)
+                    local w0 = os.clock()
+                    while os.clock() - w0 < 3 and not stopHere() and flatDist(hrp.Position, wp.Position) > 2 do
                         task.wait(0.1)
                     end
-                    if ctx.aborted() or isUnlocked(plot) then return end -- sudah dibeli akun lain di tengah jalan
-                    -- 3) jalan terakhir: teleport, lalu beri waktu ekstra supaya server ikut
-                    if flatDist() > 2.5 then
-                        hrp.CFrame = CFrame.lookAt(stand, Vector3.new(centre.X, stand.Y, centre.Z))
-                        hrp.AssemblyLinearVelocity = Vector3.zero
-                        task.wait(1.5)
-                    end
                 end
-                -- Berhenti benar-benar diam dulu, menghadap corn, supaya posisi di server sudah sama.
+                local lastMove = 0
+                while not stopHere() and flatDist(hrp.Position, stand) > 2 do
+                    State.busyAction = os.clock() + 10
+                    if os.clock() - lastMove >= 1 then
+                        lastMove = os.clock()
+                        hum:MoveTo(stand)
+                    end
+                    task.wait(0.1)
+                end
+            end
+            local function settle()
+                -- berhenti, menghadap corn, lalu diam sebentar supaya posisi di server sudah sama
+                local _, hum, hrp = charParts()
+                if not hum then return end
                 pcall(function()
                     hum:MoveTo(hrp.Position)
                     hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(centre.X, hrp.Position.Y, centre.Z))
                 end)
-                local still = 0
-                local s0 = os.clock()
+                local still, s0 = 0, os.clock()
                 while still < 0.5 and os.clock() - s0 < 3 and not ctx.aborted() do
                     task.wait(0.1)
                     if hrp.AssemblyLinearVelocity.Magnitude < 1.5 then still = still + 0.1 else still = 0 end
                 end
-                lastDistInfo = distInfo()
+            end
+            local function approach(closer, allowTeleport)
+                local _, _, hrp = charParts()
+                if not hrp then return end
+                if closeEnough() then return end
+                local stand = standPoint(closer)
+                if allowTeleport and not Cfg.plotTeleportRejected and flatDist(hrp.Position, stand) > 3 then
+                    setPlayStatus("Playing macro: teleport ke " .. label)
+                    if teleportTo(stand) and closeEnough() then return end
+                end
+                if done() or ctx.aborted() then return end
+                if not closeEnough() then walkTo(stand) end
+                -- belum muncul tombolnya: maju sedikit demi sedikit ke arah corn
+                local step = closer
+                while not closeEnough() and step < closer + 3 and not done() and not ctx.aborted() do
+                    step = step + 1
+                    walkTo(standPoint(step))
+                end
             end
 
+            -- ---------- loop utama ----------
             local t0 = os.clock()
-            local neighborSince = nil
-            local settle = 0.5   -- jeda sebelum BuyPlot supaya tool & posisi tersinkron ke server
-            local forceHold = false
-            local unknownFails = 0
-            while not ctx.aborted() do
-                if isUnlocked(plot) then break end
-                if os.clock() - t0 > 180 then
-                    notifyOnce("buyplot_timeout_" .. tostring(act.Plot), "BuyPlot: " .. label .. " gagal dibeli, dilewati")
+            local neighborSince
+            local fails = 0
+            while not ctx.aborted() and not done() do
+                if os.clock() - t0 > TIMEOUT then
+                    notify("BuyPlot: " .. label .. " gagal dibeli, dilewati")
                     break
                 end
-                -- Plot belum boleh dibeli (tetangganya belum terbuka): tunggu tanpa spam remote.
                 if not canBuy() then
                     neighborSince = neighborSince or os.clock()
-                    if os.clock() - neighborSince > 60 then
-                        notifyOnce("buyplot_neighbor_" .. tostring(act.Plot), "BuyPlot: " .. label .. " belum bisa dibeli (plot sebelahnya belum terbuka), dilewati")
+                    if os.clock() - neighborSince > NEIGHBOR_TIMEOUT then
+                        notify("BuyPlot: " .. label .. " belum bisa dibeli (plot sebelahnya belum terbuka), dilewati")
                         break
                     end
                     setPlayStatus("Playing macro: " .. label .. " menunggu plot sebelahnya terbuka")
+                    -- Auto Follow / Auto Walk tetap berhenti selama menunggu, supaya karakter tidak ditarik ke musuh
+                    -- (dan Anda tetap bisa menggerakkan karakter sendiri).
+                    State.busyAction = os.clock() + 3
                     task.wait(1)
                     continue
                 end
                 neighborSince = nil
-                local before = tonumber(PlayerData.values.Cash)
-                setPlayStatus("Playing macro: membeli " .. label)
-                State.busyAction = os.clock() + 15 -- Auto Walk / Auto Follow mengalah sebentar
-                pcall(holdScythe, forceHold)
-                forceHold = false
-                pcall(standNearPlot)
-                task.wait(settle)
-                lastReason = nil
-                local firedAt = os.clock()
+                State.busyAction = os.clock() + 15 -- Auto Walk / Auto Follow mengalah
+                if not holdScythe(fails > 0 and fails % 2 == 0) then
+                    setPlayStatus("Playing macro: menunggu Corn Scythe untuk " .. label)
+                    State.busyAction = os.clock() + 3
+                    task.wait(1)
+                    continue
+                end
+                approach(fails, fails == 0)
+                if done() or ctx.aborted() then break end
+                settle()
+                if done() or ctx.aborted() then break end
+                -- cash cukup? harga dibaca dari tombol "Unlock plot $..." milik game
+                local price = shownPrice()
+                local cash = tonumber(PlayerData.values.Cash)
+                if price and cash and cash < price then
+                    setPlayStatus(string.format("Playing macro: menunggu cash untuk %s (%d / %d)", label, cash, price))
+                    waitCashChange(ctx, CASH_WAIT * 2)
+                    continue
+                end
+                local _, _, hrpNow = charParts()
+                local distText = hrpNow and string.format("jarak %.1f / radius %.1f", (hrpNow.Position - centre).Magnitude, radius) or ""
+                setPlayStatus("Playing macro: membeli " .. label .. " (" .. distText .. (unlockButton() and ", tombol muncul" or ", tombol belum muncul") .. ")")
+                local before = cash
                 pcall(r.FireServer, r, act.Plot)
-                -- tunggu hasil: plot terbuka / cash berkurang / ada pesan penolakan
-                while os.clock() - firedAt < 2.5 and not isUnlocked(plot)
-                    and not (before and (tonumber(PlayerData.values.Cash) or before) < before)
-                    and not (lastReason and lastReasonAt >= firedAt) do
+                local f0 = os.clock()
+                while os.clock() - f0 < 3 and not done()
+                    and not (before and (tonumber(PlayerData.values.Cash) or before) < before) do
                     task.wait(0.1)
                 end
-                if isUnlocked(plot) or (before and (tonumber(PlayerData.values.Cash) or before) < before) then
-                    break
-                end
-                local reason = (lastReason and lastReasonAt >= firedAt) and lastReason or nil
-                if reason == "far" then
-                    if not useWalk then
-                        useWalk = true -- teleport ditolak server: percobaan berikutnya berjalan kaki
-                    else
-                        closer = closer + 1
-                    end
-                    settle = math.min(settle + 0.3, 1.5)
-                    setPlayStatus("Playing macro: terlalu jauh dari " .. label .. " (" .. lastDistInfo .. "), mendekat")
-                    task.wait(0.3)
-                elseif reason == "scythe" then
-                    forceHold = true
-                    settle = math.min(settle + 0.3, 1.5)
-                    setPlayStatus("Playing macro: memegang ulang Corn Scythe untuk " .. label)
-                    task.wait(0.3)
-                elseif reason == "neighbor" then
-                    setPlayStatus("Playing macro: " .. label .. " menunggu plot sebelahnya terbuka")
-                    neighborSince = neighborSince or os.clock()
-                    task.wait(2)
-                elseif reason == "cash" then
-                    setPlayStatus("Playing macro: menunggu cash untuk " .. label)
-                    waitCashChange(ctx, CASH_WAIT * 2)
-                else
-                    -- tidak ada pesan terbaca: coba lagi sedikit lebih lambat, lebih dekat, dan pegang ulang scythe
-                    unknownFails = unknownFails + 1
-                    settle = math.min(settle + 0.2, 1.5)
-                    closer = math.min(closer + 1, 3)
-                    forceHold = unknownFails % 2 == 0
-                    setPlayStatus("Playing macro: " .. label .. " belum terbeli, mencoba lagi")
-                    task.wait(1)
-                end
+                if done() or (before and (tonumber(PlayerData.values.Cash) or before) < before) then break end
+                -- gagal: percobaan berikutnya berjalan kaki, berdiri lebih dekat, dan scythe dipegang ulang tiap 2x gagal
+                fails = fails + 1
+                setPlayStatus("Playing macro: " .. label .. " belum terbeli (" .. distText .. "), mencoba lagi #" .. fails)
+                task.wait(0.5)
             end
-            if msgConn then msgConn:Disconnect() end
             State.busyAction = nil
             if equippedByUs then
                 pcall(function()
-                    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                    local _, hum = charParts()
                     if hum then hum:UnequipTools() end
                 end)
             end
         end
+    end
+    -- Dasar penempatan: semua toggle yang ON harus terpenuhi; semua OFF = langsung berurutan.
+    -- Aksi tanpa data Wave (macro lama) / wave tidak terbaca -> syarat Wave diganti waktu (Time).
+    local function macroNeed(act, elapsed)
+        local need = {}
+        local useTime = Cfg.baseTime
+        if Cfg.baseWave then
+            local w = tonumber(act.Wave) and waveNow() or nil
+            if tonumber(act.Wave) and w then
+                if w < act.Wave then need[#need + 1] = "wave " .. act.Wave .. " (sekarang " .. w .. ")" end
+            else
+                useTime = true
+            end
+        end
+        if useTime and elapsed < (act.Time or 0) then
+            need[#need + 1] = math.max(0, math.ceil((act.Time or 0) - elapsed)) .. "s"
+        end
+        if Cfg.baseMoney and tonumber(act.Cost) then
+            local cash = tonumber(PlayerData.values.Cash)
+            if cash and cash < act.Cost then
+                need[#need + 1] = "cash " .. math.floor(cash) .. "/" .. math.floor(act.Cost)
+            end
+        end
+        return #need > 0 and table.concat(need, " · ") or nil
     end
     local function runMatch(token, serial)
         local actions = loadMacro(selectedMacro)
@@ -3544,11 +3960,11 @@ do
             local now = os.clock()
             local voting = currentMap and VoteOpen[currentMap]
             if not midGame and not voting
-                and (now - mapSeenAt > 8 or (lastEnemyAt > 0 and now - lastEnemyAt < 5)) then
+                and (runningAtStart or now - mapSeenAt > 8 or (lastEnemyAt > 0 and now - lastEnemyAt < 5)) then
                 midGame, midSince = true, now
                 setPlayStatus("Playing macro: game sudah berjalan, membaca timer...")
             end
-            if midGame and now - midSince >= 6 then break end
+            if midGame and now - midSince >= 3 then break end
             if now - w0 >= 90 then break end
             task.wait(0.25)
         end
@@ -3563,9 +3979,11 @@ do
         for i, act in ipairs(actions) do
             if ctx.aborted() then break end
             if i <= progress.index then continue end
-            while not ctx.aborted() and os.clock() - t0 < (act.Time or 0) do
-                setPlayStatus(string.format("Playing macro: %s  [%d/%d]  aksi berikut %ds",
-                    tostring(selectedMacro), i, #actions, math.max(0, math.ceil(act.Time - (os.clock() - t0)))))
+            while not ctx.aborted() do
+                local need = macroNeed(act, os.clock() - t0)
+                if not need then break end
+                setPlayStatus(string.format("Playing macro: %s  [%d/%d]  %s menunggu %s",
+                    tostring(selectedMacro), i, #actions, tostring(act.Type), need))
                 task.wait(0.2)
             end
             if ctx.aborted() then break end
@@ -4145,57 +4563,126 @@ end
 end)()
 -- ===== akhir Auto Follow Enemy =====
 local function buildUI()
+(function() -- badge status di kepala jendela: Lobby / In match
+    task.spawn(function()
+        local last
+        while alive do
+            local m = inMatch() and true or false
+            if m ~= last then
+                last = m
+                pcall(HubStatus, m and "In match" or "Lobby", m)
+            end
+            task.wait(1)
+        end
+    end)
+end)()
+Flag("darkMode", ThemeToggle, "toggle")
 local tMatch = AddTab("Match")
 local sMatch = tMatch:AddSection("Match", "left")
 local speedValue = nil
-local function applySpeed()
-    if speedValue then fireRemote("Speed", speedValue) end
+-- Speed / Auto Skip Wave dikirim SEKALI setiap toggle diubah. Kalau belum di match, ditunda
+-- sampai match terdeteksi, dikirim sekali, lalu selesai (match berikutnya tidak dikirim ulang).
+local pendingSet = {}
+local function sendOnce(key, fn)
+    if inMatch() then
+        pendingSet[key] = nil
+        pcall(fn)
+    else
+        pendingSet[key] = fn
+    end
 end
-local function applyMatchSettings()
-    if not inMatch() then return end
-    if State.skipCutscene then fireRemote("SkipCutscene") end
-    if State.autoSkipWave then fireRemote("AutoSkip", true) end
-    applySpeed()
-end
-MatchDetected.Event:Connect(function()
-    if not GAME.ReapplyPerMatch then return end
-    task.delay(GAME.ReapplyDelay or 2, function()
-        if alive then pcall(applyMatchSettings) end
-    end)
+task.spawn(function()
+    while alive do
+        task.wait(1)
+        if inMatch() and next(pendingSet) then
+            task.wait(1.5)
+            if inMatch() then
+                for k, fn in pairs(pendingSet) do
+                    pendingSet[k] = nil
+                    pcall(fn)
+                end
+            end
+        end
+    end
 end)
-Flag("skipCutscene", sMatch:AddToggle("Auto Skip Cutscene", false, function(v)
-    State.skipCutscene = v
-    if v and inMatch() then fireRemote("SkipCutscene") end
-end), "toggle")
 Flag("autoSkipWave", sMatch:AddToggle("Auto Skip Wave", false, function(v)
+    local was = State.autoSkipWave
     State.autoSkipWave = v
-    if inMatch() then fireRemote("AutoSkip", v and true or false) end
+    if v or was then sendOnce("skip", function() fireRemote("AutoSkip", v and true or false) end) end
 end), "toggle")
 local tog2, tog3
 local function onSpeedToggle(speed, v, other)
     if v then
         if other and other:Get() then other:Set(false, true) end
         speedValue = speed
-        if inMatch() then applySpeed() end
+        sendOnce("speed", function() fireRemote("Speed", speed) end)
     elseif speedValue == speed then
         speedValue = nil
-        if inMatch() then fireRemote("Speed", 1) end
+        sendOnce("speed", function() fireRemote("Speed", 1) end)
     end
 end
 tog2 = Flag("speed2x", sMatch:AddToggle("Auto 2x Speed", false, function(v) onSpeedToggle(2, v, tog3) end), "toggle")
 tog3 = Flag("speed3x", sMatch:AddToggle("Auto 3x Speed", false, function(v) onSpeedToggle(3, v, tog2) end), "toggle")
-local abilityLoop = bindLoop("autoAbility", 10, function()
+-- ===== Auto Ability (v2.12.0) =====
+-- Hanya mencoba unit yang mungkin siap, mengikuti balasan server:
+--   berhasil               -> coba lagi setelah ±80% cooldown yang dipelajari per jenis unit
+--   "Ability not ready!"   -> masih cooldown: coba lagi bertahap 2 > 4 > 8 detik
+--   "... already active!"  -> efek yang sama masih aktif (mis. Foresight Oracle): coba lagi 2 detik
+--   "no next wave ..."     -> berhenti sampai wave berikutnya
+--   pesan lain             -> ditampilkan sekali, coba lagi bertahap (maks 30 detik)
+local Ability = { nextTry = {}, back = {}, waveHold = {}, lastOk = {}, cd = {} }
+UnitLevelUp.Event:Connect(function(id)
+    Ability.back[id] = nil
+    Ability.nextTry[id] = 0
+end)
+MapChanged.Event:Connect(function()
+    for _, t in pairs(Ability) do table.clear(t) end
+end)
+local abilityLoop = bindLoop("autoAbility", 0.5, function()
     if not inMatch() then return end
-    local build = GAME.Args.ActivateUnitAbility
-    if not build then
-        notifyOnce("args_auto_ability", "GAME.Args.ActivateUnitAbility belum diisi")
-        return
-    end
-    for _, u in ipairs(getUnits()) do
-        local id = u:GetAttribute("ID") or tonumber(u.Name)
-        if id then
-            callWithArgs("ActivateUnitAbility", build({ Type = "ActivateUnitAbility", ID = id }, { map = currentMap, id = id }))
-            task.wait(0.15 + math.random() * 0.25)
+    local r = getRemote("ActivateUnitAbility")
+    if not (r and r:IsA("RemoteFunction")) then return end
+    local wave = waveNow()
+    for _, u in ipairs(myUnitList()) do
+        if not (alive and State.autoAbility and inMatch()) then return end
+        local id = u.id
+        local hold = Ability.waveHold[id]
+        if hold and wave and wave > hold then
+            Ability.waveHold[id], Ability.nextTry[id], hold = nil, 0, nil
+        end
+        local now = os.clock()
+        if not (hold and wave) and (Ability.nextTry[id] or 0) <= now then
+            local sent, ok, msg = pcall(r.InvokeServer, r, id, nil)
+            now = os.clock()
+            local kind = u.kind or "?"
+            if not sent then
+                Ability.nextTry[id] = now + 10
+            elseif ok == true then
+                local last = Ability.lastOk[id]
+                if last then
+                    local gap = now - last
+                    if not Ability.cd[kind] or gap < Ability.cd[kind] then Ability.cd[kind] = gap end
+                end
+                Ability.lastOk[id], Ability.back[id] = now, nil
+                -- jarak antar-berhasil selalu sedikit lebih besar dari cooldown asli: coba lagi di 80%-nya
+                Ability.nextTry[id] = now + math.max(2, (Ability.cd[kind] or 5) * 0.8)
+            else
+                local m = tostring(msg or ""):lower()
+                if m:find("not ready", 1, true) then
+                    local b = math.min((Ability.back[id] or 1) * 2, 8)
+                    Ability.back[id], Ability.nextTry[id] = b, now + b
+                elseif m:find("already active", 1, true) then
+                    Ability.nextTry[id] = now + 2
+                elseif m:find("no next wave", 1, true) then
+                    Ability.waveHold[id] = wave
+                    Ability.nextTry[id] = now + (wave and 3 or 20)
+                else
+                    notifyOnce("ability_msg_" .. m:sub(1, 60), "Auto Ability: " .. tostring(msg))
+                    local b = math.min((Ability.back[id] or 2.5) * 2, 30)
+                    Ability.back[id], Ability.nextTry[id] = b, now + b
+                end
+            end
+            task.wait(0.15 + math.random() * 0.15)
         end
     end
 end)
@@ -4203,6 +4690,74 @@ Flag("autoAbility", sMatch:AddToggle("Auto Ability", false, function(v)
     State.autoAbility = v
     abilityLoop(v)
 end), "toggle")
+sMatch:AddLabel("Auto Ability ON = aksi ability di macro dilewati, ability diatur Auto Ability.")
+sMatch:AddDivider()
+-- ===== Auto Upgrade Manual (v2.12.0) =====
+-- Menaikkan unit satu level per langkah lewat UpgradeUnit (bukan auto upgrade bawaan game).
+-- Unit yang auto upgrade game-nya diketahui ON dilewati supaya tidak dobel.
+local Up = { maxed = {}, skipUntil = {}, cashVer = nil }
+MapChanged.Event:Connect(function()
+    table.clear(Up.maxed)
+    table.clear(Up.skipUntil)
+    Up.cashVer = nil
+end)
+local manualUpLoop = bindLoop("manualUpgrade", 0.25, function()
+    if not inMatch() then return end
+    -- cash kurang: tunggu sampai cash berubah
+    if Up.cashVer and PlayerData.cashVersion == Up.cashVer then return end
+    Up.cashVer = nil
+    local r = getRemote("UpgradeUnit")
+    if not (r and r:IsA("RemoteFunction")) then return end
+    local now = os.clock()
+    local maxLv = tonumber(Cfg.upMaxLevel) or 0
+    local pick
+    for _, u in ipairs(myUnitList()) do
+        if not Up.maxed[u.id] and not u.auto and (Up.skipUntil[u.id] or 0) <= now
+            and (maxLv <= 0 or not u.level or u.level < maxLv) then
+            if Cfg.upOrder == "Level Terendah" then
+                if not pick or (u.level or 1) < (pick.level or 1) then pick = u end
+            else
+                pick = u
+                break
+            end
+        end
+    end
+    if not pick then return end
+    local sent, ok, res = pcall(r.InvokeServer, r, pick.id)
+    if sent and ok == true then
+        local lvl = tonumber(res)
+        local mu = MyUnits[pick.id]
+        if mu then mu.level = lvl or ((mu.level or 1) + 1) end
+        UnitLevelUp:Fire(pick.id)
+    elseif sent and ok == false then
+        local m = tostring(res or ""):lower()
+        if m:find("cash", 1, true) or m:find("money", 1, true) or m:find("afford", 1, true) then
+            Up.cashVer = PlayerData.cashVersion
+        elseif m:find("max", 1, true) then
+            Up.maxed[pick.id] = true
+        else
+            notifyOnce("upgrade_msg_" .. m:sub(1, 60), "Upgrade Manual: " .. tostring(res))
+            Up.skipUntil[pick.id] = now + 15
+        end
+    else
+        Up.skipUntil[pick.id] = now + 10
+    end
+    task.wait(math.clamp(tonumber(Cfg.upDelay) or 0.5, 0.1, 5))
+end)
+Flag("manualUpgrade", sMatch:AddToggle("Auto Upgrade Manual", false, function(v)
+    State.manualUpgrade = v
+    manualUpLoop(v)
+end), "toggle")
+Flag("upOrder", sMatch:AddDropdown("Urutan Upgrade", { "Urutan Pasang", "Level Terendah" }, Cfg.upOrder, function(v)
+    Cfg.upOrder = v
+end))
+Flag("upMaxLevel", sMatch:AddInput("Level Maksimal", "0 = tanpa batas", "0", function(t)
+    Cfg.upMaxLevel = math.max(tonumber(t) or 0, 0)
+end, true), "input")
+Flag("upDelay", sMatch:AddSlider("Jeda Upgrade", 0.2, 3, Cfg.upDelay, "s", function(v)
+    Cfg.upDelay = v
+end, 0.1))
+sMatch:AddLabel("Naik 1 level per langkah. Urutan Pasang = unit pertama sampai mentok dulu; Level Terendah = rata ke semua unit. Unit dengan auto upgrade game ON dilewati.")
 sMatch:AddDivider()
 Flag("autoReplay", sMatch:AddToggle("Auto Replay", false, function(v)
     State.autoReplay = v
@@ -4265,6 +4820,38 @@ do
         end
     end)
 end
+-- Lepas karakter beku (selalu aktif saat di dalam match, tanpa toggle).
+-- Saat kecepatan game di atas 1x, game meng-anchor HumanoidRootPart dari sisi HP ini, sehingga karakter tidak bisa
+-- berjalan dan BuyPlot ditolak "too far". Anchor itu langsung dilepas; kecepatan game tidak diubah.
+do
+    local anchorConn
+    local function watchCharacter(char)
+        if anchorConn then anchorConn:Disconnect() anchorConn = nil end
+        local hrp = char and char:WaitForChild("HumanoidRootPart", 10)
+        if not hrp then return end
+        local function release()
+            if alive and hrp.Parent and hrp.Anchored and inMatch() then
+                pcall(function() hrp.Anchored = false end)
+            end
+        end
+        anchorConn = hrp:GetPropertyChangedSignal("Anchored"):Connect(function() task.defer(release) end)
+        release()
+    end
+    if LocalPlayer.Character then task.spawn(watchCharacter, LocalPlayer.Character) end
+    LocalPlayer.CharacterAdded:Connect(function(c) task.spawn(watchCharacter, c) end)
+    -- cadangan: cek tiap 1 detik (mis. saat match baru dimulai)
+    task.spawn(function()
+        while alive do
+            task.wait(1)
+            local c = LocalPlayer.Character
+            local hrp = c and c:FindFirstChild("HumanoidRootPart")
+            if hrp and hrp.Anchored and inMatch() then pcall(function() hrp.Anchored = false end) end
+        end
+    end)
+    Gui.Destroying:Connect(function()
+        if anchorConn then anchorConn:Disconnect() anchorConn = nil end
+    end)
+end
 -- Anti AFK (selalu aktif sejak script di-execute, tanpa toggle).
 -- Roblox memutus koneksi setelah 20 menit tanpa input. Input palsu dikirim bergantian
 -- setiap 12 menit, 15 menit, lalu 10 menit (berulang), semuanya di bawah batas 20 menit.
@@ -4294,6 +4881,60 @@ do
     end)
 end
 local sPerf = tMatch:AddSection("Performance", "right")
+-- ===== Game Settings (pengaturan bawaan game, satu toggle) =====
+-- Remote: ReplicatedStorage.RemoteFunctions.ChangeSetting:InvokeServer(<nama>, <nilai>)
+-- Nilai 2 = Off untuk pengaturan On/Off; volume dalam persen (0 = 0%).
+;(function()
+    local SETTINGS = {
+        { "st_unboxing_cutscene", 2, "Unboxing cutscenes: Off" },
+        { "st_map_cutscene", 2, "Map cutscenes: Off" },
+        { "st_ghosts", 2, "Spectator butterflies: Off" },
+        { "st_spectate_mode", 3, "Spectators (nilai 3)" },
+        { "st_music_volume", 0, "Music Volume: 0%" },
+        { "st_sfx_volume", 0, "FX Volume: 0%" },
+        { "st_damage_text", 2, "Show Damage/Block Texts: Off" },
+        { "st_status_beams", 2, "Status beams: Off" },
+        { "st_wave_announcements", 2, "Wave announcements: Off" },
+        { "st_graphics", 2, "Graphics Mode: Low" },
+    }
+    local sGame = sPerf -- paling atas di section Performance
+    local token = 0
+    local function getRemote()
+        local f = ReplicatedStorage:FindFirstChild("RemoteFunctions")
+        local r = f and f:FindFirstChild("ChangeSetting")
+        if r and r:IsA("RemoteFunction") then return r end
+        for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
+            if d.Name == "ChangeSetting" and d:IsA("RemoteFunction") then return d end
+        end
+        return nil
+    end
+    local function apply()
+        token = token + 1
+        local my = token
+        local r
+        for _ = 1, 15 do -- tunggu remote siap (mis. tepat setelah execute)
+            r = getRemote()
+            if r or not alive then break end
+            task.wait(1)
+        end
+        if not r then
+            notify("Optimize Game Settings: remote ChangeSetting tidak ditemukan")
+            return
+        end
+        for _, st in ipairs(SETTINGS) do
+            if token ~= my or not alive then return end
+            pcall(r.InvokeServer, r, st[1], st[2])
+            task.wait(0.2)
+        end
+    end
+    Flag("gameSettings", sGame:AddToggle("Optimize Game Settings", false, function(v)
+        if v then
+            task.spawn(apply)
+        else
+            token = token + 1
+        end
+    end), "toggle")
+end)()
 Flag("no3d", sPerf:AddToggle("Disable 3D Rendering", false, function(v)
     pcall(function() RunService:Set3dRenderingEnabled(not v) end)
 end), "toggle")
@@ -4338,21 +4979,6 @@ end)
 Flag("cleanOldMaps", sPerf:AddToggle("Clean Old Maps", false, function(v)
     cleanOldMaps = v
 end), "toggle")
-sPerf:AddLabel("Clean Old Maps: hapus map match sebelumnya dari memori (cegah crash saat farming lama).")
-local memLabel = sPerf:AddLabel("Memori: -")
-task.spawn(function()
-    local Stats = game:GetService("Stats")
-    local startMb = nil
-    while alive and memLabel.Parent do
-        local ok, mb = pcall(function() return Stats:GetTotalMemoryUsageMb() end)
-        if ok and type(mb) == "number" then
-            startMb = startMb or mb
-            memLabel.Text = string.format("Memori: %d MB (awal %d MB, +%d MB) | %d match",
-                math.floor(mb + 0.5), math.floor(startMb + 0.5), math.floor(mb - startMb + 0.5), totalMatches)
-        end
-        task.wait(5)
-    end
-end)
 local tAuto = AddTab("Auto Mode")
 local sLobby = tAuto:AddSection("Lobby", "left")
 local votedMaps = setmetatable({}, { __mode = "k" })
@@ -4545,7 +5171,7 @@ end, "Export Selected", function()
     end
 end)
 local sRec = tMacro:AddSection("Record / Play", "right")
-sRec:AddLabel("Record merekam: unit, posisi (Position + CF), waktu (detik sejak game mulai), upgrade, target, ability, sell.")
+sRec:AddLabel("Record merekam: unit, posisi, waktu, wave, cash & harga, auto upgrade (ON/OFF), upgrade manual (level), target, ability, sell.")
 recordToggle = sRec:AddToggle("Record Macro", false, function(v)
     if v and State.macroPlay then
         notify("Matikan Play Macro dulu")
@@ -4566,6 +5192,26 @@ end), "toggle")
 Flag("tpBeforePlace", sRec:AddToggle("Teleport Before Placing", false, function(v)
     Cfg.teleportBeforePlace = v
 end), "toggle")
+sRec:AddDivider()
+sRec:AddLabel("Dasar penempatan saat Play: semua yang ON harus terpenuhi. Semua OFF = aksi langsung berurutan (cash kurang tetap ditunggu).")
+Flag("baseTime", sRec:AddToggle("Base Time", true, function(v) Cfg.baseTime = v end), "toggle")
+Flag("baseWave", sRec:AddToggle("Base Wave", false, function(v) Cfg.baseWave = v end), "toggle")
+Flag("baseMoney", sRec:AddToggle("Base Money", false, function(v) Cfg.baseMoney = v end), "toggle")
+local waveInfo = sRec:AddLabel("Wave: -")
+task.spawn(function()
+    while alive do
+        pcall(function()
+            if not inMatch() then
+                waveInfo.Text = "Wave: - (belum di match)"
+            else
+                local w = waveNow()
+                waveInfo.Text = w and ("Wave terbaca: " .. w)
+                    or "Wave tidak terbaca: Base Wave memakai waktu (Time) sebagai gantinya"
+            end
+        end)
+        task.wait(2)
+    end
+end)
 sRec:AddLabel("Cash kurang = menunggu di posisi sama. Setiap unit digeser sedikit (Placement Spread); kalau ditolak, dicoba lagi dengan geseran baru.")
 local tAnti = AddTab("Anti Ban")
 local sAnti = tAnti:AddSection("Anti Ban", "left")
@@ -4602,22 +5248,19 @@ end), "toggle")
 -- Remote: ReplicatedStorage.RemoteFunctions.BuyUnitBox:InvokeServer(<crate id>, <jumlah>)
 ;(function()
     local SUMMON_REMOTE = "BuyUnitBox"
-    local KNOWN_CRATES = { "ub_classic", "ub_space", "ub_volcano", "ub_halloween26" }
+    local KNOWN_CRATES = { "ub_classic", "ub_space", "ub_volcano" }
+    -- crate event yang sudah selesai: tidak ditampilkan walau datanya masih ada di game
+    local RETIRED_CRATES = { ub_halloween26 = true }
     -- Nama tampilan crate. Yang tidak ada di sini dicari dari game, lalu dari ID (ub_space -> "Space Summon").
     local CRATE_NAMES = {
-        ub_halloween26 = "Skull Summon",
         ub_volcano = "Volcano Summon",
     }
-    -- Jumlah "Multi" per crate (bawaan 10). Skull Summon (Halloween) memakai 13.
-    local MULTI_AMOUNT = { ub_halloween26 = 13 }
-    -- Mata uang per crate: crate event memakai Candy, sisanya Seeds.
-    local function currencyOf(crate)
-        if tostring(crate):lower():find("halloween", 1, true) then return "Candy" end
-        return "Seeds"
-    end
+    -- Jumlah "Multi" per crate (bawaan 10).
+    local MULTI_AMOUNT = {}
+    local function currencyOf(crate) return "Seeds" end
     local AMOUNT_SINGLE, AMOUNT_MULTI = "Single", "Multi"
-    local DEFAULT_CRATE = "ub_halloween26" -- Skull Summon (event sekarang)
-    local SCfg = { crate = DEFAULT_CRATE, amount = AMOUNT_MULTI, guard = false, minSeeds = 0, minCandy = 0, delay = 0.5 }
+    local DEFAULT_CRATE = "ub_classic"
+    local SCfg = { crate = DEFAULT_CRATE, amount = AMOUNT_MULTI, guard = false, minSeeds = 0, delay = 0.5 }
 
     local tSum = AddTab("Summon")
     local sSum = tSum:AddSection("Auto Summon", "left")
@@ -4666,7 +5309,7 @@ end), "toggle")
     local function crateIds(scanGame)
         local list, seen = {}, {}
         local function add(n)
-            if type(n) == "string" and n:match("^ub_[%w_]+$") and not seen[n] then
+            if type(n) == "string" and n:match("^ub_[%w_]+$") and not seen[n] and not RETIRED_CRATES[n] then
                 seen[n] = true
                 list[#list + 1] = n
             end
@@ -4696,7 +5339,7 @@ end), "toggle")
     end
     local function resolveCrate(v)
         v = tostring(v or "")
-        if v:match("^ub_[%w_]+$") then return v end -- config lama menyimpan ID
+        if v:match("^ub_[%w_]+$") then return RETIRED_CRATES[v] and DEFAULT_CRATE or v end -- config lama menyimpan ID
         return nameToId[v] or SCfg.crate
     end
     local function selectedCrate() return SCfg.crate end
@@ -4719,14 +5362,11 @@ end), "toggle")
     end, 0.1))
     local statusLabel = sSum:AddLabel("Status: mati")
 
-    Flag("summonGuard", sGuard:AddToggle("Jaga Seeds / Candy", false, function(v)
+    Flag("summonGuard", sGuard:AddToggle("Jaga Seeds", false, function(v)
         SCfg.guard = v
     end), "toggle")
     Flag("summonMinSeeds", sGuard:AddInput("Sisakan Seeds minimal", "0", "", function(t)
         SCfg.minSeeds = tonumber(t) or 0
-    end, true), "input")
-    Flag("summonMinCandy", sGuard:AddInput("Sisakan Candy minimal", "0", "", function(t)
-        SCfg.minCandy = tonumber(t) or 0
     end, true), "input")
 
     -- ---- loop auto summon ----
@@ -4772,7 +5412,7 @@ end), "toggle")
                         stop(kind .. " tidak terbaca, batas Currency tidak bisa bekerja")
                         return
                     end
-                    local min = (kind == "Candy") and SCfg.minCandy or SCfg.minSeeds
+                    local min = SCfg.minSeeds
                     local cost = learnedCost[key] or 0
                     if before - cost < min or before <= min then
                         stop(string.format("%s %d sudah mencapai batas %d", kind, before, min))
@@ -4855,10 +5495,6 @@ Flag("alertTarget", sTarget:AddToggle("Kirim Saat Target Tercapai", false, funct
 Flag("alertTargetSeeds", sTarget:AddInput("Target Seeds (sesi)", "0 = mati", "", function(t)
     Alerts.cfg.targetSeeds = tonumber(t) or 0
     Alerts.hit.seeds = nil
-end, true), "input")
-Flag("alertTargetCandy", sTarget:AddInput("Target " .. GAME.EventCurrencyLabel .. " (sesi)", "0 = mati", "", function(t)
-    Alerts.cfg.targetCandy = tonumber(t) or 0
-    Alerts.hit.candy = nil
 end, true), "input")
 Flag("tagTarget", sTarget:AddToggle("Tag Saat Target Tercapai", true, function(v) Cfg.tagTarget = v end), "toggle")
 sTarget:AddButton("Test Tag", function()
