@@ -6,8 +6,9 @@ local Lighting = game:GetService("Lighting")
 local LocalPlayer = Players.LocalPlayer
 local __ok, __err = xpcall(function()
 local TITLE = "Ard Hub"
-local VERSION = "v2.12.7"
+local VERSION = "v2.14.0"
 local FOOTER = "Garden Tower Defense | Ard Hub by Ardhi | " .. VERSION
+local DASH_URL = "https://ard-hub-dashboard.netlify.app/"
 local ROOT_DIR = "ArdHub"
 local CONFIG_FILE = ROOT_DIR .. "/config.json"
 local TOGGLE_KEY = Enum.KeyCode.RightControl
@@ -1546,7 +1547,9 @@ local Toast = new("TextLabel", {
 })
 corner(Toast, 10)
 local toastToken = 0
+local notifOn = true -- diatur toggle "Notifikasi" di tab Setting
 local function notify(text)
+    if not notifOn then return end
     toastToken = toastToken + 1
     local my = toastToken
     Toast.Text = tostring(text)
@@ -1776,11 +1779,12 @@ local function watchMapSources()
             -- (FindFirstChild(name, true) bisa mengenai objek lain yang namanya sama, mis. ModuleScript.)
             local folder = ReplicatedStorage:FindFirstChild("RemoteEvents")
             local r = folder and folder:FindFirstChild(name)
-            if not (r and r:IsA("RemoteEvent")) then
+            -- EnemyDistanceSync berjenis UnreliableRemoteEvent: terima semua turunan BaseRemoteEvent
+            if not (r and r:IsA("BaseRemoteEvent")) then
                 r = nil
                 -- pencarian menyeluruh hanya di 15 putaran pertama (~30 detik) supaya tidak membebani
                 for _, d in ipairs(watched._pass <= 15 and ReplicatedStorage:GetDescendants() or {}) do
-                    if d.Name == name and d:IsA("RemoteEvent") then r = d break end
+                    if d.Name == name and d:IsA("BaseRemoteEvent") then r = d break end
                 end
             end
             if r then
@@ -2402,8 +2406,8 @@ end
 local function sendTelemetry(event, matchCtx)
     local url = Cfg.telemetryUrl
     if type(url) ~= "string" or not url:match("^https?://") then return false end
-    local headers = {}
-    if Cfg.telemetryKey ~= "" then headers["X-Api-Key"] = Cfg.telemetryKey end
+    if Cfg.telemetryKey == "" then return false end -- belum ada API Key: jangan kirim
+    local headers = { ["X-Api-Key"] = Cfg.telemetryKey }
     local ok, code = postJson(url, buildTelemetry(event, matchCtx), headers)
     if not ok then
         notifyOnce("telemetry_fail_" .. tostring(code), "Dashboard API gagal (" .. tostring(code or "no response") .. ")")
@@ -2629,7 +2633,9 @@ local function ensureDir()
     return safeMakeDir(MACRO_DIR)
 end
 local function macroPath(name)
-    return MACRO_DIR .. "/" .. name
+    -- nama kanonik tanpa ekstensi; .json hanya ditambahkan di batas filesystem
+    name = tostring(name):gsub("%.json$", "")
+    return MACRO_DIR .. "/" .. name .. ".json"
 end
 local function cleanName(s)
     s = tostring(s or "")
@@ -2646,8 +2652,9 @@ local function listMacros()
     if ok and type(files) == "table" then
         for _, p in ipairs(files) do
             local n = p:match("([^/\\]+)$")
-            if n and n ~= "" and not n:match("^%.") then
-                table.insert(out, n)
+            -- hanya file .json, ditampilkan tanpa ekstensi
+            if n and n ~= "" and not n:match("^%.") and n:match("%.json$") then
+                table.insert(out, (n:gsub("%.json$", "")))
             end
         end
     end
@@ -2798,6 +2805,7 @@ local function saveMacro(name, actions)
     return ok2
 end
 local function refreshMacros(keep)
+    if keep then keep = (tostring(keep):gsub("%.json$", "")) end -- cocokkan dengan daftar tanpa ekstensi
     local list = listMacros()
     macroDropdown:SetOptions(list)
     if keep and table.find(list, keep) then
@@ -2902,7 +2910,7 @@ function RT.onRemoteEvent(name, fn)
             if not alive then return end
             local f = ReplicatedStorage:FindFirstChild("RemoteEvents")
             local r = f and f:FindFirstChild(name)
-            if r and r:IsA("RemoteEvent") then
+            if r and r:IsA("BaseRemoteEvent") then
                 r.OnClientEvent:Connect(function(...)
                     if alive then pcall(fn, ...) end
                 end)
@@ -2915,7 +2923,9 @@ end
 RT.onRemoteEvent("CreateEntity", function(_, kind, data)
     if type(kind) ~= "string" or type(data) ~= "table" then return end
     if kind:find("^unit_") and data.Owner == LocalPlayer and tonumber(data.ID) then
-        RT.MyUnits[tonumber(data.ID)] = { kind = kind, level = tonumber(data.Level) or 1, at = os.clock() }
+        -- CombatStatusSourceId = unit ini dipanggil oleh unit lain (mis. bola Void Eye): bukan unit yang ditaruh pemain
+        RT.MyUnits[tonumber(data.ID)] = { kind = kind, level = tonumber(data.Level) or 1, at = os.clock(),
+            summon = data.CombatStatusSourceId ~= nil }
     elseif kind:find("^enemy_") and tonumber(data.RoundSpawned) then
         local w = tonumber(data.RoundSpawned)
         if not RT.waveSeen or w > RT.waveSeen then RT.waveSeen = w end
@@ -2948,7 +2958,7 @@ end)
 function RT.myUnitList()
     local out = {}
     for id, u in pairs(RT.MyUnits) do
-        out[#out + 1] = { id = id, kind = u.kind, level = u.level, at = u.at, auto = u.auto, known = true }
+        out[#out + 1] = { id = id, kind = u.kind, level = u.level, at = u.at, auto = u.auto, known = true, summon = u.summon }
     end
     if #out == 0 then
         for i, m in ipairs(getUnits()) do
@@ -3337,7 +3347,7 @@ local function onRecordToggle(v)
             return
         end
         if not selectedMacro then
-            selectedMacro = "macro_" .. os.time() .. ".json"
+            selectedMacro = "macro_" .. os.time()
         end
         recActions = {}
         lastRec = nil
@@ -4197,283 +4207,71 @@ MapChanged.Event:Connect(function()
 end)
 end
 RT.initPerf()
--- ===== Auto Follow Enemy (logika dari auto_follow_enemy.lua, tanpa UI) =====
+-- ===== Auto Follow Enemy (v2.13.2) =====
 -- Dikendalikan oleh State.autoFollow (toggle "Auto Follow Enemy" di tab Match > Player).
--- Remote yang dipakai:
---   CreateEntity      (context, name, data)  -> musuh spawn
---   EnemyDistanceSync (context, buffer)      -> [u32 ID][f32 Distance] per 8 byte
---   EnemyHPBatch      (context, buffer)      -> [u32 ID][f64 HP][u8 flag] per 13 byte
---   Entity_UpdateHP   (context, id, hp|nil)  -> hp nil = mati
---   DestroyEntity     (context, id)          -> musuh dihapus
--- Dibungkus dalam fungsi sendiri supaya variabel lokalnya tidak menambah hitungan
--- variabel fungsi utama (batas Luau: 200 variabel lokal per fungsi).
+-- Karakter mengikuti musuh PALING DEPAN (jarak tempuh terbesar) selama musuh itu masih hidup:
+--   karakter berdiri 4 stud di DEPAN musuh (di jalur, searah tujuan musuh), jalan mengikuti geraknya,
+--   teleport kalau jaraknya sudah jauh. Kamera tidak diubah. Berdiri di depan musuh = saat musuh baru
+--   keluar dari spawn, karakter sudah di jalur luar cave (tidak ikut masuk ke tempat spawn).
+-- Musuh di map TD tidak punya model ber-ID di client, jadi posisinya DIHITUNG:
+--   jalur   : titik Map.PathNodes.WP_1 .. WP_n (diurutkan menurut angkanya)
+--   jarak   : EnemyDistanceSync (context, buffer) -> [u32 ID][f32 jarak tempuh] per 8 byte
+--   posisi  : titik sejauh <jarak tempuh> stud di sepanjang jalur
+--   mati    : DestroyEntity / Entity_UpdateHP (hp nil) / tidak di-sync lagi 3 detik
+--   (EnemyDistanceSync berjenis UnreliableRemoteEvent; EnemyHPBatch tidak dipakai karena formatnya belum pasti)
+-- Dibungkus fungsi sendiri supaya variabel lokalnya tidak menambah hitungan fungsi utama (batas 200 local).
 ;(function()
-    local AF = {
-        TargetMode = "First",              -- "First" | "Last" | "Nearest" | "Weakest" | "Strongest"
-        FollowMode = "Walk",               -- "Walk" | "Teleport" | "Camera"
-        TeleportDistance = 10,             -- Walk: lebih jauh dari ini langsung teleport (math.huge = mati)
-        TeleportCooldown = 0.5,
-        Offset = Vector3.new(0, 0, 4),
-        StopDistance = 3,
-        CameraOffset = Vector3.new(0, 12, 14),
-        NamePrefix = "enemy_",
-        TeamIndex = nil,
-        MatchRadius = 15,
-    }
-    local Enemies = {}
-    local Ignored = {}
-    local ExistingById = {}
-    local Paths = {}
-    local seenContexts = setmetatable({}, { __mode = "k" })
-    local recentModels = {}
+    local STOP_DIST = 3            -- sudah sedekat ini: berhenti
+    local TELEPORT_DIST = 10       -- lebih jauh dari ini: teleport ke dekat musuh
+    local TELEPORT_COOLDOWN = 0.5
+    local AHEAD = 4                -- berdiri di depan musuh (di jalur, searah tujuan musuh)
+    local STALE = 3                -- musuh yang tidak di-sync selama ini dianggap sudah hilang
+    local Dist = {}                -- [id] = jarak tempuh terakhir
+    local Seen = {}                -- [id] = os.clock() sync terakhir
+    local Dead = {}                -- [id] = true (sudah mati / dihapus)
     local conns = {}
-    local ignoredCount = 0
     local function clearTracking()
-        table.clear(Enemies)
-        table.clear(Ignored)
-        table.clear(ExistingById)
-        table.clear(Paths)
-        table.clear(recentModels)
-        ignoredCount = 0
+        table.clear(Dist)
+        table.clear(Seen)
+        table.clear(Dead)
     end
-    local function pathFor(enemy, create)
-        local ctx = typeof(enemy.Context) == "Instance" and enemy.Context.Name or "?"
-        local key = ctx .. ":" .. tostring(enemy.PathIndex or 1)
-        local path = Paths[key]
-        if not path and create then
-            path = {}
-            Paths[key] = path
-        end
-        return path
-    end
-    local function recordPath(enemy)
-        local m = enemy.Model
-        if not (m and m.Parent) then return end
-        local ok, pivot = pcall(m.GetPivot, m)
-        if not ok then return end
-        local path = pathFor(enemy, true)
-        local last = path[#path]
-        if not last or enemy.Distance > last.d + 0.5 then
-            path[#path + 1] = { d = enemy.Distance, p = pivot.Position }
-        end
-    end
-    local function pathPosition(enemy, dist)
-        local path = pathFor(enemy, false)
-        if not path or #path == 0 then return nil end
-        if dist <= path[1].d then return path[1].p end
-        if dist > path[#path].d then return nil end
-        local lo, hi = 1, #path
-        while hi - lo > 1 do
-            local mid = math.floor((lo + hi) / 2)
-            if path[mid].d <= dist then lo = mid else hi = mid end
-        end
-        local a, b = path[lo], path[hi]
-        local t = (dist - a.d) / math.max(b.d - a.d, 1e-6)
-        return a.p:Lerp(b.p, t)
-    end
-    local function inspectContext(context)
-        if typeof(context) ~= "Instance" or seenContexts[context] then return end
-        seenContexts[context] = true
-        for _, inst in ipairs(context:GetDescendants()) do
-            if inst:IsA("Model") then
-                local id = inst:GetAttribute("ID") or inst:GetAttribute("EntityID") or tonumber(inst.Name)
-                if type(id) == "number" then ExistingById[id] = inst end
-            end
-        end
-    end
-    local function pruneRecent()
-        local now = os.clock()
-        for i = #recentModels, 1, -1 do
-            local r = recentModels[i]
-            if r.claimed or now - r.t > 6 or not r.model.Parent then
-                table.remove(recentModels, i)
-            end
-        end
-    end
-    local function findModelFor(enemy)
-        local spawnPos = typeof(enemy.SpawnCF) == "CFrame" and enemy.SpawnCF.Position or nil
-        for _ = 1, 20 do
-            if not alive or Enemies[enemy.ID] ~= enemy then return end
-            local best, bestDist
-            for _, r in ipairs(recentModels) do
-                local m = r.model
-                if not r.claimed and m.Parent then
-                    if m.Name == tostring(enemy.ID)
-                        or m:GetAttribute("ID") == enemy.ID
-                        or m:GetAttribute("EntityID") == enemy.ID then
-                        best, bestDist = r, 0
-                        break
-                    end
-                    if spawnPos then
-                        local ok, pivot = pcall(m.GetPivot, m)
-                        if ok then
-                            local d = (pivot.Position - spawnPos).Magnitude
-                            if d <= AF.MatchRadius and (not bestDist or d < bestDist) then
-                                best, bestDist = r, d
-                            end
-                        end
-                    end
-                end
-            end
-            if best then
-                best.claimed = true
-                enemy.Model = best.model
-                pruneRecent()
-                return
-            end
-            task.wait(0.1)
-        end
-        pruneRecent()
-    end
-    local function removeEnemy(id)
-        Enemies[id] = nil
-    end
-    local function estimatedDistance(enemy)
-        return enemy.Distance + enemy.Speed * (os.clock() - enemy.LastSync)
-    end
-    local function enemyPosition(enemy)
-        local m = enemy.Model
-        if m and m.Parent then
-            local ok, pivot = pcall(m.GetPivot, m)
-            if ok then return pivot.Position end
-        end
-        return pathPosition(enemy, estimatedDistance(enemy))
-    end
-    local function getRoot()
-        local char = LocalPlayer.Character
-        return char and char:FindFirstChild("HumanoidRootPart"), char and char:FindFirstChildOfClass("Humanoid")
-    end
-    local function pickTarget()
-        local root = getRoot()
-        local best, bestScore
-        for id, enemy in pairs(Enemies) do
-            -- musuh yang tidak di-sync lagi dianggap sudah hilang (mencegah data menumpuk)
-            if os.clock() - enemy.LastSync > (enemy.Placeholder and 10 or 20) then
-                Enemies[id] = nil
-                continue
-            end
-            local pos = enemyPosition(enemy)
-            if pos then
-                local score
-                if AF.TargetMode == "Last" then
-                    score = -estimatedDistance(enemy)
-                elseif AF.TargetMode == "Nearest" then
-                    score = root and -(root.Position - pos).Magnitude or 0
-                elseif AF.TargetMode == "Weakest" then
-                    score = -enemy.Health
-                elseif AF.TargetMode == "Strongest" then
-                    score = enemy.Health
-                else
-                    score = estimatedDistance(enemy)
-                end
-                if not bestScore or score > bestScore then
-                    best, bestScore = enemy, score
-                end
-            end
-        end
-        return best
+    local function kill(id)
+        id = tonumber(id)
+        if id then Dead[id], Dist[id], Seen[id] = true, nil, nil end
     end
     local handlers = {
-        CreateEntity = function(context, name, data)
-            if type(name) ~= "string" or type(data) ~= "table" or not data.ID then return end
-            if name:sub(1, #AF.NamePrefix) ~= AF.NamePrefix
-                or (AF.TeamIndex and data.TeamIndex ~= AF.TeamIndex) then
-                if not Ignored[data.ID] then
-                    ignoredCount = ignoredCount + 1
-                    if ignoredCount > 2000 then
-                        table.clear(Ignored)
-                        ignoredCount = 1
-                    end
-                    Ignored[data.ID] = true
-                end
-                Enemies[data.ID] = nil
-                return
-            end
-            if Ignored[data.ID] then
-                Ignored[data.ID] = nil
-                ignoredCount = math.max(ignoredCount - 1, 0)
-            end
-            inspectContext(context)
-            local enemy = {
-                ID = data.ID,
-                Name = name,
-                Context = context,
-                Speed = tonumber(data.Speed) or 0,
-                Health = tonumber(data.Health) or tonumber(data.MaxHealth) or 0,
-                MaxHealth = tonumber(data.MaxHealth) or tonumber(data.Health) or 0,
-                PathIndex = data.PathIndex,
-                Distance = tonumber(data.DistanceTravelled) or 0,
-                LastSync = os.clock(),
-                SpawnCF = data.CF,
-                Model = nil,
-            }
-            Enemies[enemy.ID] = enemy
-            if typeof(data.CF) == "CFrame" then
-                local path = pathFor(enemy, true)
-                if #path == 0 then path[1] = { d = enemy.Distance, p = data.CF.Position } end
-            end
-            task.spawn(findModelFor, enemy)
-        end,
-        EnemyDistanceSync = function(context, buf)
+        EnemyDistanceSync = function(_, buf)
             if typeof(buf) ~= "buffer" then return end
-            inspectContext(context)
             local now = os.clock()
             for offset = 0, buffer.len(buf) - 8, 8 do
                 local id = buffer.readu32(buf, offset)
-                local dist = buffer.readf32(buf, offset + 4)
-                local enemy = Enemies[id]
-                if enemy then
-                    local dt = now - enemy.LastSync
-                    if enemy.Placeholder and dt > 0.05 and dist > enemy.Distance then
-                        enemy.Speed = (dist - enemy.Distance) / dt
-                    end
-                    enemy.Distance = dist
-                    enemy.LastSync = now
-                    recordPath(enemy)
-                elseif not Ignored[id] then
-                    Enemies[id] = {
-                        ID = id, Name = AF.NamePrefix .. "unknown", Context = context,
-                        Speed = 0, Health = 0, MaxHealth = 0, PathIndex = nil,
-                        Distance = dist, LastSync = now,
-                        Model = ExistingById[id], Placeholder = true,
-                    }
-                end
-            end
-        end,
-        EnemyHPBatch = function(_, buf)
-            if typeof(buf) ~= "buffer" then return end
-            for offset = 0, buffer.len(buf) - 13, 13 do
-                local id = buffer.readu32(buf, offset)
-                local hp = buffer.readf64(buf, offset + 4)
-                local enemy = Enemies[id]
-                if enemy then
-                    enemy.Health = hp
-                    if hp <= 0 then removeEnemy(id) end
+                if not Dead[id] then
+                    Dist[id] = buffer.readf32(buf, offset + 4)
+                    Seen[id] = now
                 end
             end
         end,
         Entity_UpdateHP = function(_, id, hp)
-            local enemy = Enemies[id]
-            if not enemy then return end
-            if type(hp) ~= "number" or hp <= 0 then
-                removeEnemy(id)
-            else
-                enemy.Health = hp
-            end
+            if type(hp) ~= "number" or hp <= 0 then kill(id) end
         end,
-        DestroyEntity = function(_, id)
-            removeEnemy(id)
-        end,
+        DestroyEntity = function(_, id) kill(id) end,
     }
     local connected = {}
     local function connectRemotes()
         local folder = ReplicatedStorage:FindFirstChild("RemoteEvents")
-        if not folder then return false end
+        local function findRemote(name)
+            local r = folder and folder:FindFirstChild(name)
+            if r and r:IsA("BaseRemoteEvent") then return r end
+            for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
+                if d.Name == name and d:IsA("BaseRemoteEvent") then return d end
+            end
+            return nil
+        end
         local all = true
         for name, fn in pairs(handlers) do
             if not connected[name] then
-                local r = folder:FindFirstChild(name)
-                if r and r:IsA("RemoteEvent") then
+                local r = findRemote(name)
+                if r and r:IsA("BaseRemoteEvent") then
                     connected[name] = true
                     conns[#conns + 1] = r.OnClientEvent:Connect(function(...)
                         if alive and State.autoFollow then pcall(fn, ...) end
@@ -4485,68 +4283,100 @@ RT.initPerf()
         end
         return all
     end
-    local function resetCamera()
-        local cam = workspace.CurrentCamera
-        if cam and cam.CameraType == Enum.CameraType.Scriptable then
-            cam.CameraType = Enum.CameraType.Custom
+    -- ---------- jalur musuh dari Map.PathNodes ----------
+    local Path = { map = nil, pts = nil, cum = nil, total = 0 }
+    local function loadPath()
+        local m = currentMap
+        if Path.map == m and Path.pts then return Path.pts end
+        Path.map, Path.pts, Path.cum, Path.total = m, nil, nil, 0
+        local map = m and m:FindFirstChild("Map")
+        local nodes = map and map:FindFirstChild("PathNodes")
+        if not nodes then return nil end
+        local list = {}
+        for _, d in ipairs(nodes:GetChildren()) do
+            local n = tonumber(tostring(d.Name):match("(%d+)$"))
+            if n then
+                local ok, p = pcall(function() return d:IsA("BasePart") and d.Position or d:GetPivot().Position end)
+                if ok then list[#list + 1] = { n = n, p = p } end
+            end
         end
+        if #list < 2 then return nil end
+        table.sort(list, function(x, y) return x.n < y.n end)
+        local pts, cum, total = {}, { 0 }, 0
+        for i, e in ipairs(list) do
+            pts[i] = e.p
+            if i > 1 then
+                total = total + (Vector3.new(e.p.X, 0, e.p.Z) - Vector3.new(pts[i - 1].X, 0, pts[i - 1].Z)).Magnitude
+                cum[i] = total
+            end
+        end
+        Path.pts, Path.cum, Path.total = pts, cum, total
+        return pts
     end
-    local lastTeleport = 0
+    -- titik di jalur sejauh d stud dari awal, plus arah jalur di titik itu
+    local function pointAt(d)
+        local pts, cum = Path.pts, Path.cum
+        d = math.clamp(d, 0, Path.total)
+        local lo, hi = 1, #pts
+        while hi - lo > 1 do
+            local mid = (lo + hi) // 2
+            if cum[mid] <= d then lo = mid else hi = mid end
+        end
+        local a, b = pts[lo], pts[hi]
+        local seg = math.max(cum[hi] - cum[lo], 1e-6)
+        local t = math.clamp((d - cum[lo]) / seg, 0, 1)
+        local dir = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
+        return a:Lerp(b, t), (dir.Magnitude > 1e-3) and dir.Unit or nil
+    end
+    -- musuh paling depan yang masih hidup: jarak tempuh terbesar
+    local function frontDistance()
+        local now, best = os.clock(), nil
+        for id, d in pairs(Dist) do
+            if now - (Seen[id] or 0) > STALE then
+                Dist[id], Seen[id] = nil, nil
+            elseif not Dead[id] and (not best or d > best) then
+                best = d
+            end
+        end
+        return best
+    end
+    local function getRoot()
+        local char = LocalPlayer.Character
+        return char and char:FindFirstChild("HumanoidRootPart"), char and char:FindFirstChildOfClass("Humanoid")
+    end
+    local lastTeleport, lastStep = 0, 0
     local wasFollowing = false
-    local target, lastPick, lastStep = nil, 0, 0
     local function stopFollowing()
         if not wasFollowing then return end
         wasFollowing = false
-        if AF.FollowMode == "Camera" then resetCamera() end
         local root, hum = getRoot()
         if hum and root then hum:MoveTo(root.Position) end
     end
     local function followStep()
         if not (State.autoFollow and inMatch()) then
-            target = nil
             stopFollowing()
             return
         end
-        -- Pemilihan target 5x per detik, gerakan 10x per detik (bukan tiap frame).
-        local nowT = os.clock()
-        if nowT - lastPick >= 0.2 or not target or Enemies[target.ID] ~= target then
-            lastPick = nowT
-            target = pickTarget()
-        end
-        if not target then return end
-        if (State.busyAction or 0) > os.clock() and AF.FollowMode ~= "Camera" then return end -- Play Macro sedang membeli plot
-        if AF.FollowMode ~= "Camera" then
-            if nowT - lastStep < 0.1 then return end
-            lastStep = nowT
-        end
-        local pos = enemyPosition(target)
-        if not pos then return end
-        wasFollowing = true
-        if AF.FollowMode == "Camera" then
-            local cam = workspace.CurrentCamera
-            if cam then
-                cam.CameraType = Enum.CameraType.Scriptable
-                cam.CFrame = CFrame.new(pos + AF.CameraOffset, pos)
-            end
-            return
-        end
+        local now = os.clock()
+        if now - lastStep < 0.1 then return end   -- 10x per detik
+        lastStep = now
+        if (State.busyAction or 0) > now then return end -- Play Macro sedang membeli plot
+        if not loadPath() then return end
+        local d = frontDistance()
+        if not d then return end
+        local pos = pointAt(d)
+        local goal = pointAt(d + AHEAD)
         local root, hum = getRoot()
         if not root or not hum or hum.Health <= 0 then return end
-        local goal = pos + AF.Offset
-        local function teleportToGoal()
-            root.CFrame = CFrame.new(Vector3.new(goal.X, root.Position.Y, goal.Z), Vector3.new(pos.X, root.Position.Y, pos.Z))
-        end
-        if AF.FollowMode == "Teleport" then
-            teleportToGoal()
-        else
-            local flat = Vector3.new(goal.X - root.Position.X, 0, goal.Z - root.Position.Z)
-            local now = os.clock()
-            if flat.Magnitude > AF.TeleportDistance and now - lastTeleport >= AF.TeleportCooldown then
-                lastTeleport = now
-                teleportToGoal()
-            elseif flat.Magnitude > AF.StopDistance then
-                hum:MoveTo(goal)
-            end
+        wasFollowing = true
+        local flat = Vector3.new(goal.X - root.Position.X, 0, goal.Z - root.Position.Z)
+        if flat.Magnitude > TELEPORT_DIST and now - lastTeleport >= TELEPORT_COOLDOWN then
+            lastTeleport = now
+            local at = Vector3.new(goal.X, goal.Y + 3, goal.Z)
+            root.CFrame = CFrame.new(at, Vector3.new(pos.X, at.Y, pos.Z))
+            root.AssemblyLinearVelocity = Vector3.zero
+        elseif flat.Magnitude > STOP_DIST then
+            hum:MoveTo(goal)
         end
     end
     -- Pelacakan baru dipasang saat toggle pertama kali dinyalakan (tidak membebani kalau tidak dipakai).
@@ -4554,14 +4384,6 @@ RT.initPerf()
     local function install()
         if installed then return end
         installed = true
-        conns[#conns + 1] = workspace.DescendantAdded:Connect(function(inst)
-            if not State.autoFollow then return end
-            if not inst:IsA("Model") then return end
-            if inst:FindFirstAncestorOfClass("Model") then return end
-            if Players:GetPlayerFromCharacter(inst) then return end
-            table.insert(recentModels, { model = inst, t = os.clock(), claimed = false })
-            if #recentModels > 300 then pruneRecent() end
-        end)
         conns[#conns + 1] = RunService.Heartbeat:Connect(function()
             if alive then pcall(followStep) end
         end)
@@ -4575,29 +4397,200 @@ RT.initPerf()
     task.spawn(function()
         while alive do
             if State.autoFollow and not installed then pcall(install) end
-            -- toggle mati: lepaskan semua data musuh / model yang masih dipegang
-            if not State.autoFollow and (next(Enemies) or next(recentModels) or next(Paths)) then
-                target = nil
-                clearTracking()
-            end
-            if #recentModels > 0 then pruneRecent() end
+            if not State.autoFollow and (next(Dist) or next(Dead)) then clearTracking() end
             task.wait(0.5)
         end
     end)
     MapChanged.Event:Connect(function()
-        target = nil
         clearTracking()
+        Path.map, Path.pts = nil, nil
     end)
-    MatchEnded.Event:Connect(function()
-        target = nil
-        clearTracking()
-    end)
+    MatchEnded.Event:Connect(clearTracking)
     Gui.Destroying:Connect(function()
         for _, c in ipairs(conns) do pcall(c.Disconnect, c) end
-        pcall(resetCamera)
     end)
 end)()
 -- ===== akhir Auto Follow Enemy =====
+-- ===== Infrastruktur tab Setting (v2.14.0) =====
+local CONFIG_DIR = ROOT_DIR .. "/Configs"
+RT.collectFlags = function()
+    local out = {}
+    for name, api in pairs(Flags) do
+        local ok, v = pcall(api.Get, api)
+        if ok and (type(v) == "boolean" or type(v) == "number" or type(v) == "string") then
+            out[name] = v
+        end
+    end
+    return out
+end
+RT.applyFlags = function(tbl)
+    if type(tbl) ~= "table" then return end
+    configLoading = true
+    pcall(function()
+        for pass = 1, 2 do
+            for _, f in ipairs(FlagOrder) do
+                local isToggle = (f.kind == "toggle")
+                local v = tbl[f.name]
+                if v ~= nil and f.name ~= "selectedMacro" and ((pass == 2) == isToggle) then
+                    local okGet, cur = pcall(f.api.Get, f.api)
+                    if not okGet or cur ~= v then
+                        if f.kind == "input" then f.api:Set(v, true) else f.api:Set(v) end
+                    end
+                end
+            end
+            if pass == 1 then task.wait(0.05) end
+        end
+    end)
+    configLoading = false
+    queueSave() -- jadikan juga config aktif (config.json)
+end
+RT.configPath = function(name)
+    name = tostring(name):gsub("%.json$", "")
+    return CONFIG_DIR .. "/" .. name .. ".json"
+end
+RT.listConfigs = function()
+    local out = {}
+    if not (HAS_FS and listfiles) then return out end
+    safeMakeDir(CONFIG_DIR)
+    local ok, files = pcall(listfiles, CONFIG_DIR)
+    if ok and type(files) == "table" then
+        for _, p in ipairs(files) do
+            local n = p:match("([^/\\]+)$")
+            if n and n:match("%.json$") then out[#out + 1] = (n:gsub("%.json$", "")) end
+        end
+    end
+    table.sort(out)
+    return out
+end
+RT.saveConfigAs = function(name)
+    if not HAS_FS then return false, "Executor tanpa file system" end
+    safeMakeDir(CONFIG_DIR)
+    local enc = jsonEncode(RT.collectFlags())
+    if not enc then return false, "Gagal encode config" end
+    if safeWrite(RT.configPath(name), enc) then return true end
+    return false, "Gagal menyimpan file"
+end
+RT.loadConfigNamed = function(name)
+    local raw = safeRead(RT.configPath(name))
+    if not raw then return false, "File config tidak ditemukan" end
+    local tbl = jsonDecode(raw)
+    if type(tbl) ~= "table" then return false, "File config rusak" end
+    RT.applyFlags(tbl)
+    return true
+end
+RT.deleteConfigNamed = function(name)
+    if not (HAS_FS and delfile) then return false end
+    return (pcall(delfile, RT.configPath(name)))
+end
+-- UI Scale & Ukuran Teks (dasar skala menyesuaikan layar, dikalikan faktor pengguna)
+RT.userScale = 1
+RT.textFactor = 1
+local function fitBase()
+    local cam = workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    return math.clamp(math.min(vp.X * 0.8 / 600, vp.Y * 0.75 / 340), 0.6, 1)
+end
+RT.applyUIScale = function()
+    local sc = Main:FindFirstChildOfClass("UIScale")
+    if sc then sc.Scale = fitBase() * RT.userScale end
+end
+RT.applyTextSize = function()
+    for _, d in ipairs(Main:GetDescendants()) do
+        if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
+            local base = d:GetAttribute("BaseTextSize")
+            if not base then base = d.TextSize; d:SetAttribute("BaseTextSize", base) end
+            d.TextSize = math.max(1, math.floor(base * RT.textFactor + 0.5))
+        end
+    end
+end
+-- listener ini dipasang setelah auto-fit bawaan, jadi nilainya yang menang saat layar berubah
+pcall(function()
+    workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+        RT.applyUIScale()
+    end)
+end)
+RT.initSetting = function()
+    local tSet = AddTab("Setting")
+    local sView = tSet:AddSection("Tampilan", "left")
+    Flag("uiScale", sView:AddSlider("UI Scale", 70, 130, 100, "%", function(v)
+        RT.userScale = v / 100
+        RT.applyUIScale()
+    end))
+    Flag("textSize", sView:AddSlider("Ukuran Teks", 70, 130, 100, "%", function(v)
+        RT.textFactor = v / 100
+        RT.applyTextSize()
+    end))
+    sView:AddButtonRow("Tema: Dark", function() ThemeToggle:Set(true) end,
+        "Tema: Light", function() ThemeToggle:Set(false) end)
+    Flag("notif", sView:AddToggle("Notifikasi", true, function(v) notifOn = v end), "toggle")
+    local sHub = tSet:AddSection("Hub", "left")
+    sHub:AddLabel("Menutup dan menghapus Ard Hub dari sesi ini. Harus di-execute ulang untuk membukanya lagi.")
+    sHub:AddButton("Unload Hub", function()
+        alive = false
+        for _, n in ipairs({ "ArdHubGui", "ArdHubStatus", "ArdHubBlack" }) do pcall(destroyOld, n) end
+    end)
+    local sCfg = tSet:AddSection("Konfigurasi", "right")
+    sCfg:AddLabel("Simpan pengaturan dengan nama, lalu muat kapan saja. Export/Import untuk memindahkannya antar akun.")
+    local nameIn = sCfg:AddInput("Nama Config", "mis. akun-oracle", "", nil, false)
+    local cfgDrop = sCfg:AddDropdown("Pilih Config", RT.listConfigs(), "(kosong)", nil)
+    local function refreshCfgs(keep)
+        local list = RT.listConfigs()
+        cfgDrop:SetOptions(list)
+        if keep and table.find(list, keep) then
+            cfgDrop:Set(keep, true)
+        elseif #list > 0 then
+            cfgDrop:Set(list[1], true)
+        else
+            cfgDrop:Set("(kosong)", true)
+        end
+    end
+    refreshCfgs()
+    sCfg:AddButton("Simpan Config", function()
+        local nm = cleanName(nameIn:Get())
+        if nm == "" then notify("Isi Nama Config dulu") return end
+        local ok, err = RT.saveConfigAs(nm)
+        if ok then
+            nameIn:Set("")
+            refreshCfgs(nm)
+            notify("Config disimpan: " .. nm)
+        else
+            notify(err or "Gagal menyimpan")
+        end
+    end)
+    sCfg:AddButtonRow("Muat", function()
+        local nm = cfgDrop:Get()
+        if not nm or nm == "(kosong)" then notify("Pilih config dulu") return end
+        local ok, err = RT.loadConfigNamed(nm)
+        notify(ok and ("Config dimuat: " .. nm) or (err or "Gagal memuat"))
+    end, "Hapus", function()
+        local nm = cfgDrop:Get()
+        if not nm or nm == "(kosong)" then notify("Pilih config dulu") return end
+        if RT.deleteConfigNamed(nm) then
+            refreshCfgs()
+            notify("Config dihapus: " .. nm)
+        else
+            notify("Gagal menghapus")
+        end
+    end)
+    local importIn
+    sCfg:AddButtonRow("Export (Salin)", function()
+        local enc = jsonEncode(RT.collectFlags())
+        if enc and setclipboard and pcall(setclipboard, enc) then
+            notify("Config disalin ke clipboard")
+        else
+            notify("Gagal menyalin config")
+        end
+    end, "Import", function()
+        local raw = importIn:Get()
+        if not raw or raw == "" then notify("Tempel teks config dulu") return end
+        local tbl = jsonDecode(raw)
+        if type(tbl) ~= "table" then notify("Teks config tidak valid") return end
+        RT.applyFlags(tbl)
+        importIn:Set("")
+        notify("Config diterapkan dari teks")
+    end)
+    importIn = sCfg:AddInput("Tempel Config untuk Import", "tempel teks config di sini", "", nil, false)
+end
 local function buildUI()
 (function() -- badge status di kepala jendela: Lobby / In match
     task.spawn(function()
@@ -4663,10 +4656,11 @@ tog3 = Flag("speed3x", sMatch:AddToggle("Auto 3x Speed", false, function(v) onSp
 -- Hanya mencoba unit yang mungkin siap, mengikuti balasan server:
 --   berhasil               -> coba lagi setelah ±80% cooldown yang dipelajari per jenis unit
 --   "Ability not ready!"   -> masih cooldown: coba lagi bertahap 2 > 4 > 8 detik
---   "... already active!"  -> efek yang sama masih aktif (mis. Foresight Oracle): coba lagi 2 detik
+--   "... already active!"  -> efek yang sama masih aktif (mis. Foresight Oracle): tunggu wave berikutnya
+--                             (nomor wave tidak terbaca: coba lagi 10 detik)
 --   "no next wave ..."     -> berhenti sampai wave berikutnya
 --   pesan lain             -> ditampilkan sekali, coba lagi bertahap (maks 30 detik)
-local Ability = { nextTry = {}, back = {}, waveHold = {}, lastOk = {}, cd = {} }
+local Ability = { nextTry = {}, back = {}, waveHold = {}, lastOk = {}, cd = {}, noAbility = {}, skipKind = {} }
 RT.UnitLevelUp.Event:Connect(function(id)
     Ability.back[id] = nil
     Ability.nextTry[id] = 0
@@ -4679,15 +4673,21 @@ local abilityLoop = bindLoop("autoAbility", 0.5, function()
     local r = getRemote("ActivateUnitAbility")
     if not (r and r:IsA("RemoteFunction")) then return end
     local wave = RT.waveNow()
+    local calls = 0
     for _, u in ipairs(RT.myUnitList()) do
         if not (alive and State.autoAbility and inMatch()) then return end
+        if calls >= 4 then return end -- maksimal 4 panggilan per putaran (0,5 dtk), sisanya putaran berikutnya
         local id = u.id
+        -- unit panggilan (bola Void Eye dsb.) dan jenis unit yang 2x ditolak dengan pesan tak dikenal dilewati:
+        -- unit seperti ini muncul terus dengan ID baru, dulu membuat remote terkirim tanpa henti (lag)
+        if u.summon or Ability.skipKind[u.kind or "?"] then continue end
         local hold = Ability.waveHold[id]
         if hold and wave and wave > hold then
             Ability.waveHold[id], Ability.nextTry[id], hold = nil, 0, nil
         end
         local now = os.clock()
         if not (hold and wave) and (Ability.nextTry[id] or 0) <= now then
+            calls = calls + 1
             local sent, ok, msg = pcall(r.InvokeServer, r, id, nil)
             now = os.clock()
             local kind = u.kind or "?"
@@ -4708,12 +4708,16 @@ local abilityLoop = bindLoop("autoAbility", 0.5, function()
                     local b = math.min((Ability.back[id] or 1) * 2, 8)
                     Ability.back[id], Ability.nextTry[id] = b, now + b
                 elseif m:find("already active", 1, true) then
-                    Ability.nextTry[id] = now + 2
+                    -- ditahan sampai wave naik (cara yang sama dengan "no next wave"), supaya tidak muncul popup tiap 2 detik
+                    Ability.waveHold[id] = wave
+                    Ability.nextTry[id] = now + (wave and 3 or 10)
                 elseif m:find("no next wave", 1, true) then
                     Ability.waveHold[id] = wave
                     Ability.nextTry[id] = now + (wave and 3 or 20)
                 else
                     notifyOnce("ability_msg_" .. m:sub(1, 60), "Auto Ability: " .. tostring(msg))
+                    Ability.noAbility[kind] = (Ability.noAbility[kind] or 0) + 1
+                    if Ability.noAbility[kind] >= 2 then Ability.skipKind[kind] = true end
                     local b = math.min((Ability.back[id] or 2.5) * 2, 30)
                     Ability.back[id], Ability.nextTry[id] = b, now + b
                 end
@@ -5063,7 +5067,7 @@ sFiles:AddButton("Create Macro File", function()
         notify("Executor tidak mendukung file")
         return
     end
-    local filename = name .. ".json"
+    local filename = name
     local okExists, exists = pcall(isfile, macroPath(filename))
     if okExists and exists then
         notify("File sudah ada")
@@ -5111,10 +5115,10 @@ sIO:AddButtonRow("Import Macro", function()
         notify("Executor tidak mendukung file")
         return
     end
-    local filename = name .. ".json"
+    local filename = name
     local i = 2
     while i < 100 and select(2, pcall(isfile, macroPath(filename))) == true do
-        filename = name .. "_" .. i .. ".json"
+        filename = name .. "_" .. i
         i = i + 1
     end
     if saveMacro(filename, clean) then
@@ -5165,11 +5169,9 @@ Flag("baseWave", sBase:AddToggle("Base Wave", false, function(v) Cfg.baseWave = 
 Flag("baseMoney", sBase:AddToggle("Base Money", false, function(v) Cfg.baseMoney = v end), "toggle")
 local tAnti = AddTab("Anti Ban")
 local sAnti = tAnti:AddSection("Anti Ban", "left")
-sAnti:AddLabel("Mengurangi pola gerakan robotik. Tidak ada jaminan 100% bebas deteksi.")
 Flag("spread", sAnti:AddSlider("Placement Spread", 0, 2, Cfg.spread, " studs", function(v)
     Cfg.spread = v
 end, 0.1))
-sAnti:AddLabel("Placement Spread aktif di setiap PlaceUnit saat Play Macro. Tidak aktif saat Record Macro.")
 Flag("microTp", sAnti:AddSlider("Micro Teleport Radius", 0, 8, Cfg.microTeleport, " studs", function(v)
     Cfg.microTeleport = v
 end))
@@ -5434,44 +5436,19 @@ Flag("webhook", sHook:AddToggle("Send Webhook On Match End", false, function(v)
     State.webhook = v
     if v then connectMatchEnd() end
 end), "toggle")
-Flag("discordUserId", sHook:AddInput("Discord User ID (untuk tag)", "mis. 123456789012345678", "", function(t)
-    Cfg.discordUserId = (tostring(t):gsub("%D", ""))
-end, true), "input")
-Flag("tagMatch", sHook:AddToggle("Tag di Setiap Akhir Match", false, function(v) Cfg.tagMatch = v end), "toggle")
-Flag("tagDefeat", sHook:AddToggle("Tag Hanya Saat Defeat", false, function(v) Cfg.tagDefeat = v end), "toggle")
-sHook:AddLabel("User ID: Discord > Settings > Advanced > Developer Mode ON, lalu klik kanan namamu > Copy User ID.")
-local sTarget = tHook:AddSection("Target", "left")
-Flag("alertTarget", sTarget:AddToggle("Kirim Saat Target Tercapai", false, function(v) Alerts.cfg.target = v end), "toggle")
-Flag("alertTargetSeeds", sTarget:AddInput("Target Seeds (sesi)", "0 = mati", "", function(t)
-    Alerts.cfg.targetSeeds = tonumber(t) or 0
-    Alerts.hit.seeds = nil
-end, true), "input")
-Flag("tagTarget", sTarget:AddToggle("Tag Saat Target Tercapai", true, function(v) Cfg.tagTarget = v end), "toggle")
-sTarget:AddButton("Test Tag", function()
-    if not tostring(Cfg.discordUserId):match("^%d+$") then
-        notify("Isi Discord User ID dulu")
-        return
+local sDash = tHook:AddSection("Dashboard Web", "right")
+sDash:AddLabel("Dashboard untuk memantau semua akun. Tekan untuk menyalin link, lalu tempel di browser.")
+sDash:AddButton("Salin Link Dashboard", function()
+    if setclipboard and pcall(setclipboard, DASH_URL) then
+        notify("Link dashboard disalin. Buka browser lalu tempel.")
+    else
+        notify("Executor tidak mendukung setclipboard")
     end
-    if Alerts.send("test", "🔔 Test Tag", "Kalau HP-mu berbunyi, tag sudah berfungsi.", 0x7C5CFF, true, true) then
-        notify("Test tag terkirim")
-    end
-end)
-local sSum = tHook:AddSection("Ringkasan Berkala", "right")
-Flag("summary", sSum:AddToggle("Kirim Ringkasan", false, function(v)
-    Alerts.cfg.summary = v
-    Alerts.nextSummary = nil
-end), "toggle")
-Flag("summaryMin", sSum:AddSlider("Interval", 10, 240, Alerts.cfg.summaryMinutes, " mnt", function(v)
-    Alerts.cfg.summaryMinutes = v
-    Alerts.nextSummary = nil
-end))
-sSum:AddButton("Kirim Ringkasan Sekarang", function()
-    if sendWebhook(buildSummaryEmbed()) then notify("Ringkasan terkirim") end
 end)
 local sApi = tHook:AddSection("Dashboard API", "right")
 sApi:AddLabel("Kirim status akun (username, status, wave, seeds, earned) ke web dashboard. API Endpoint sudah tertanam, cukup isi API Key.")
-Flag("telemetryKey", sApi:AddInput("API Key", "secret key", "", function(t)
-    Cfg.telemetryKey = tostring(t)
+Flag("telemetryKey", sApi:AddInput("API Key", "ard_...", "", function(t)
+    Cfg.telemetryKey = (tostring(t):gsub("^%s+", ""):gsub("%s+$", ""))
 end, false), "input")
 Flag("telemetryInterval", sApi:AddSlider("Heartbeat Interval", 10, 120, Cfg.telemetryInterval, "s", function(v)
     Cfg.telemetryInterval = v
@@ -5490,6 +5467,7 @@ Flag("telemetry", sApi:AddToggle("Enable Telemetry", false, function(v)
         task.spawn(sendTelemetry, "heartbeat")
     end
 end), "toggle")
+RT.initSetting()
 local savedMacro = SavedConfig.selectedMacro
 refreshMacros(type(savedMacro) == "string" and savedMacro or nil)
 configLoading = true
