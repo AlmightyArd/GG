@@ -15,6 +15,9 @@
             Ard Hub). Kecepatan dipasang ulang otomatis tiap match baru. Skrip tetap TERPISAH dari Ard Hub.
     v1.3.0: Tombol "Pilih" di baris MACRO untuk memilih macro mana yang dipakai (atau "otomatis" = ikut map).
             Nama macro yang dipakai tampil di label. Play/Salin/Rekam mengikuti macro terpilih.
+    v1.4.0: Auto Kite: anti-jitter (jalur mulus), hindari sudut (tidak terjebak di pojok), dan MEMORI KEMATIAN
+            (titik tempat mati dipelajari per map, lalu dihindari). Tombol "Buat" untuk membuat file macro baru
+            dari nama yang diketik di kotak. Memori kematian disimpan di ArdHub/GTDSurvival/_deaths.json.
     Mode SURVIVAL Garden Tower Defense. Gabungan:
     1. Auto Kite (dari GTD_AutoKite v1.1.0) + menghindari lava (volcano_erupt).
     2. Macro build order: rekam PlaceUnit / Auto Upgrade / Sell, lalu play ulang.
@@ -28,7 +31,7 @@
     Macro disimpan per map: workspace/ArdHub/GTDSurvival/<MapId>.json
     Jarak serang musuh tetap dipelajari di ArdHub/gtd_enemy_ranges.json (dipakai bersama Auto Kite).
 ]]
-local VERSION = "1.3.0"
+local VERSION = "1.4.0"
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
@@ -57,6 +60,7 @@ local Opt = {
 local CFG_FILE = "ArdHub/gtd_survival_config.json"
 local RANGE_FILE = "ArdHub/gtd_enemy_ranges.json"
 local MACRO_DIR = "ArdHub/GTDSurvival"
+local DEATH_FILE = "ArdHub/GTDSurvival/_deaths.json"
 local DEFAULT_RANGE, MARGIN, LOW_HP, MAX_RANGE = 6, 4, 50, 10
 local DEFAULT_PLACE_RANGE = 10   -- jarak karakter ke titik unit sebelum mencoba PlaceUnit
 local TELEPORT_SAFE = 14         -- teleport hanya jika tidak ada musuh sedekat ini dari titik unit
@@ -367,6 +371,16 @@ local function segBlocked(a, b, obs)
     end
     return wallHit(a, b)
 end
+-- state pembelajaran kite (anti-jitter, hindari sudut, memori kematian)
+local lastHeading = nil
+local lastAlivePos = nil
+local deathCells = nil
+local deaths = {}
+local deathRefreshAt = 0
+local DEATH_R = 14
+local DIRS8, DIRS = {}, {}
+for i = 0, 7 do local a = i / 8 * math.pi * 2 DIRS8[#DIRS8 + 1] = Vector3.new(math.cos(a), 0, math.sin(a)) end
+for i = 0, 15 do local a = i / 16 * math.pi * 2 DIRS[#DIRS + 1] = Vector3.new(math.cos(a), 0, math.sin(a)) end
 local function pointScore(p, center, list, margin, dir, hz)
     local s, minClear = 0, math.huge
     for _, e in ipairs(list) do
@@ -404,11 +418,30 @@ local function pointScore(p, center, list, margin, dir, hz)
         local d = (p - sp).Magnitude
         if d < 15 then s = s - (15 - d) * 8 end
     end
+    -- anti-jitter: beri bonus kalau searah gerakan sebelumnya (jalur lebih mulus, tidak bergetar)
+    if lastHeading and dir then s = s + dir:Dot(lastHeading) * 2.5 end
+    -- hindari sudut: titik yang dikelilingi rintangan / tepi arena dihindari (murah, tanpa raycast)
+    do
+        local blk = 0
+        for _, d8 in ipairs(DIRS8) do
+            local q = p + d8 * 6
+            local bad = false
+            for _, o in ipairs(Ctx.obstacles) do if (q - o.p).Magnitude < o.r then bad = true break end end
+            if not bad and Ctx.center and (q - Ctx.center).Magnitude > Ctx.arenaR then bad = true end
+            if bad then blk = blk + 1 end
+        end
+        if blk >= 3 then s = s - (blk - 2) * 10 end
+    end
+    -- memori kematian: hindari titik dekat lokasi mati sebelumnya di map ini
+    if deathCells then
+        for _, dc in ipairs(deathCells) do
+            local dx, dz = p.X - dc.x, p.Z - dc.z
+            local dd = math.sqrt(dx * dx + dz * dz)
+            if dd < DEATH_R then s = s - (DEATH_R - dd) * 1.5 * math.min(dc.n, 5) end
+        end
+    end
     return s
 end
-local DIRS8, DIRS = {}, {}
-for i = 0, 7 do local a = i / 8 * math.pi * 2 DIRS8[#DIRS8 + 1] = Vector3.new(math.cos(a), 0, math.sin(a)) end
-for i = 0, 15 do local a = i / 16 * math.pi * 2 DIRS[#DIRS + 1] = Vector3.new(math.cos(a), 0, math.sin(a)) end
 local function score(from, dir, center, list, margin, hz)
     local step = 7
     local p = from + dir * step
@@ -502,6 +535,8 @@ task.spawn(function()
                 local _, hum, hrp = charParts()
                 if not hum then status = "Karakter belum ada" return end
                 if not refreshCtx() then status = "Bukan match survival" return end
+                lastAlivePos = hrp.Position
+                if os.clock() - deathRefreshAt > 2 then deathRefreshAt = os.clock() deathCells = deaths[curMap()] end
                 local from = flat(hrp.Position)
                 local list = enemies()
                 rayY = hrp.Position.Y
@@ -555,7 +590,11 @@ task.spawn(function()
                         if s > bestS then bestS, bestP = s, p end
                     end
                 end
-                if bestP then moveTo(hum, hrp, bestP) end
+                if bestP then
+                    moveTo(hum, hrp, bestP)
+                    local hd = bestP - from
+                    if hd.Magnitude > 0.1 then lastHeading = hd.Unit end
+                end
                 local nearest = math.huge
                 for _, e in ipairs(list) do nearest = math.min(nearest, (e.p - from).Magnitude) end
                 status = string.format("Kite · %d musuh · terdekat %s · HP %d%s%s", #list,
@@ -599,6 +638,36 @@ local function listSurvMacros()
     table.sort(out)
     return out
 end
+-- muat & simpan memori kematian; catat tiap karakter mati, lalu dipakai pointScore untuk menghindar
+do
+    local d = readJson(DEATH_FILE)
+    if type(d) == "table" then deaths = d end
+end
+local function recordDeath()
+    if not lastAlivePos then return end
+    local map = curMap()
+    deaths[map] = deaths[map] or {}
+    local cx = math.floor(lastAlivePos.X / 8 + 0.5) * 8
+    local cz = math.floor(lastAlivePos.Z / 8 + 0.5) * 8
+    for _, dc in ipairs(deaths[map]) do
+        if math.abs(dc.x - cx) <= 8 and math.abs(dc.z - cz) <= 8 then
+            dc.n = dc.n + 1
+            writeJson(DEATH_FILE, deaths)
+            log(string.format("Belajar titik maut (%d,%d) x%d", cx, cz, dc.n))
+            return
+        end
+    end
+    table.insert(deaths[map], { x = cx, z = cz, n = 1 })
+    if #deaths[map] > 60 then table.remove(deaths[map], 1) end
+    writeJson(DEATH_FILE, deaths)
+    log(string.format("Belajar titik maut (%d,%d)", cx, cz))
+end
+local function hookChar(char)
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum then conns[#conns + 1] = hum.Died:Connect(function() pcall(recordDeath) end) end
+end
+conns[#conns + 1] = LocalPlayer.CharacterAdded:Connect(function(c) task.wait(0.3) hookChar(c) end)
+if LocalPlayer.Character then hookChar(LocalPlayer.Character) end
 local function saveMacro(map, actions)
     ensureFolder("ArdHub")
     ensureFolder(MACRO_DIR)
@@ -1021,14 +1090,15 @@ local replayB = btn(col(1), 236, BW3)
 local voteB = btn(col(2), 236, BW3)
 local diffB = btn(col(3), 236, BW3)
 local importBox = new("TextBox", {
-    Size = UDim2.new(0, W - 24 - 76, 0, 28), Position = UDim2.new(0, 12, 0, 270), BackgroundColor3 = T.alt,
-    BorderSizePixel = 0, ClearTextOnFocus = false, MultiLine = false, Text = "", PlaceholderText = "Tempel JSON macro di sini",
+    Size = UDim2.new(0, 172, 0, 28), Position = UDim2.new(0, 12, 0, 270), BackgroundColor3 = T.alt,
+    BorderSizePixel = 0, ClearTextOnFocus = false, MultiLine = false, Text = "", PlaceholderText = "Tempel JSON (Import) / ketik nama (Buat)",
     PlaceholderColor3 = T.muted, TextColor3 = T.ink, Font = Enum.Font.Code, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
     ClipsDescendants = true, Parent = win,
 })
 corner(importBox, 7)
 new("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), Parent = importBox })
-local importB = btn(W - 12 - 70, 270, 70)
+local importB = btn(190, 270, 52)
+local buatB = btn(248, 270, 52)
 local function label(y, h)
     return new("TextLabel", {
         Size = UDim2.new(1, -24, 0, h), Position = UDim2.new(0, 12, 0, y), BackgroundTransparency = 1, Text = "",
@@ -1182,6 +1252,19 @@ importB.MouseButton1Click:Connect(function()
         log("Import gagal: " .. tostring(mapOrErr))
     end
 end)
+buatB.MouseButton1Click:Connect(function()
+    local name = importBox.Text:gsub("%.json$", ""):gsub("[^%w%-_ ]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if name == "" then log("Ketik nama macro di kotak, lalu tekan Buat") return end
+    ensureFolder("ArdHub") ensureFolder(MACRO_DIR)
+    local exists = isfile and select(2, pcall(isfile, macroPath(name))) == true
+    if exists then log("Macro '" .. name .. "' sudah ada") return end
+    saveMacro(name, {})
+    importBox.Text = ""
+    Opt.selectedMacro = name
+    saveCfg()
+    if Play.on then Play.actions = nil end
+    log("Macro dibuat & dipilih: " .. name .. ". Tekan Rekam untuk mengisi.")
+end)
 waveB.MouseButton1Click:Connect(function() Opt.useWave = not Opt.useWave saveCfg() end)
 timeB.MouseButton1Click:Connect(function() Opt.useTime = not Opt.useTime saveCfg() end)
 cashB.MouseButton1Click:Connect(function() Opt.useCash = not Opt.useCash saveCfg() end)
@@ -1217,6 +1300,7 @@ task.spawn(function()
             on(voteB, Opt.autoVote, "Vote " .. (Opt.autoVote and "ON" or "OFF"))
             on(diffB, false, Opt.diff)
             on(importB, false, "Import")
+            on(buatB, false, "Buat")
             matchL.Text = string.format("Map: %s · Wave %d · %ds · Cash %s", M.mapId and M.mapId:gsub("^map_", "") or "-",
                 M.wave, math.floor(elapsed()), M.cash and tostring(M.cash) or "-")
             statusL.Text = "Gerak: " .. status
