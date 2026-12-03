@@ -31,7 +31,7 @@
     Macro disimpan per map: workspace/ArdHub/GTDSurvival/<MapId>.json
     Jarak serang musuh tetap dipelajari di ArdHub/gtd_enemy_ranges.json (dipakai bersama Auto Kite).
 ]]
-local VERSION = "1.4.0"
+local VERSION = "1.4.1"
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
@@ -536,7 +536,6 @@ task.spawn(function()
                 if not hum then status = "Karakter belum ada" return end
                 if not refreshCtx() then status = "Bukan match survival" return end
                 lastAlivePos = hrp.Position
-                if os.clock() - deathRefreshAt > 2 then deathRefreshAt = os.clock() deathCells = deaths[curMap()] end
                 local from = flat(hrp.Position)
                 local list = enemies()
                 rayY = hrp.Position.Y
@@ -668,6 +667,13 @@ local function hookChar(char)
 end
 conns[#conns + 1] = LocalPlayer.CharacterAdded:Connect(function(c) task.wait(0.3) hookChar(c) end)
 if LocalPlayer.Character then hookChar(LocalPlayer.Character) end
+-- segarkan daftar titik maut untuk map yang sedang dimainkan (curMap sudah terdefinisi di sini)
+task.spawn(function()
+    while running do
+        deathCells = deaths[curMap()]
+        task.wait(2)
+    end
+end)
 local function saveMacro(map, actions)
     ensureFolder("ArdHub")
     ensureFolder(MACRO_DIR)
