@@ -18,6 +18,10 @@
     v1.4.0: Auto Kite: anti-jitter (jalur mulus), hindari sudut (tidak terjebak di pojok), dan MEMORI KEMATIAN
             (titik tempat mati dipelajari per map, lalu dihindari). Tombol "Buat" untuk membuat file macro baru
             dari nama yang diketik di kotak. Memori kematian disimpan di ArdHub/GTDSurvival/_deaths.json.
+    v1.4.1: perbaikan "Error gerak" (curMap dipanggil sebelum didefinisikan).
+    v1.5.0: Kite: belum ada unit = gerak BEBAS (hanya hindari musuh); sudah ada unit = mengorbit KELOMPOK UTAMA
+            unit (unit yang menyendiri/outlier diabaikan dari pusat). Radius orbit OTOMATIS mengikuti sebaran
+            unit; tombol Radius jadi batas minimum.
     Mode SURVIVAL Garden Tower Defense. Gabungan:
     1. Auto Kite (dari GTD_AutoKite v1.1.0) + menghindari lava (volcano_erupt).
     2. Macro build order: rekam PlaceUnit / Auto Upgrade / Sell, lalu play ulang.
@@ -31,7 +35,7 @@
     Macro disimpan per map: workspace/ArdHub/GTDSurvival/<MapId>.json
     Jarak serang musuh tetap dipelajari di ArdHub/gtd_enemy_ranges.json (dipakai bersama Auto Kite).
 ]]
-local VERSION = "1.4.1"
+local VERSION = "1.5.0"
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
@@ -293,21 +297,41 @@ local function enemies()
     end
     return out
 end
+local orbitRadius = 16
 local function plantCenter()
     local ent = Ctx.model and Ctx.model:FindFirstChild("Entities")
-    local sum, n, sumAll, nAll = Vector3.zero, 0, Vector3.zero, 0
+    local mine, allu = {}, {}
     for _, m in ipairs(ent and ent:GetChildren() or {}) do
         if tostring(m.Name):find("^unit_") then
             local ok, p = pcall(function() return m:GetPivot().Position end)
             if ok then
-                sumAll, nAll = sumAll + flat(p), nAll + 1
-                if myUnits[tonumber(m:GetAttribute("ID")) or -1] then sum, n = sum + flat(p), n + 1 end
+                allu[#allu + 1] = flat(p)
+                if myUnits[tonumber(m:GetAttribute("ID")) or -1] then mine[#mine + 1] = flat(p) end
             end
         end
     end
-    if n > 0 then return sum / n end
-    if nAll > 0 then return sumAll / nAll end
-    return Ctx.center
+    local pts = #mine > 0 and mine or allu
+    if #pts == 0 then return nil end -- belum ada unit: gerak bebas (tanpa pusat orbit)
+    -- kelompok utama: unit yang menyendiri (tidak punya tetangga <= 28 stud) dianggap outlier dan dibuang
+    local kept = pts
+    if #pts >= 3 then
+        local tmp = {}
+        for i, a in ipairs(pts) do
+            local near = false
+            for j, b in ipairs(pts) do
+                if i ~= j and (a - b).Magnitude <= 28 then near = true break end
+            end
+            if near then tmp[#tmp + 1] = a end
+        end
+        if #tmp > 0 then kept = tmp end
+    end
+    local sum = Vector3.zero
+    for _, a in ipairs(kept) do sum = sum + a end
+    local c = sum / #kept
+    local far = 0
+    for _, a in ipairs(kept) do far = math.max(far, (a - c).Magnitude) end
+    orbitRadius = math.clamp(math.max(Opt.radius, far + 4), 8, 32)
+    return c
 end
 onIn("Entity_AttackPlayerOrBase", function(_, enemyId, target)
     if target ~= LocalPlayer then return end
@@ -408,7 +432,7 @@ local function pointScore(p, center, list, margin, dir, hz)
         local rel = p - center
         local dist = rel.Magnitude
         local w = (Opt.mode == "Lingkaran") and 1.2 or (safeNow and 0.6 or 0.1)
-        s = s - math.abs(dist - Opt.radius) * w
+        s = s - math.abs(dist - orbitRadius) * w
         if dist > 0.1 and dir and (Opt.mode == "Lingkaran" or safeNow) then
             local tangent = Vector3.new(-rel.Z, 0, rel.X).Unit * orbitDir
             s = s + dir:Dot(tangent) * (Opt.mode == "Lingkaran" and 2 or 1)
@@ -569,7 +593,7 @@ task.spawn(function()
                     if Goal then goal = Goal.wp or Goal.p
                     elseif center then
                         local rel = from - center
-                        goal = center + (rel.Magnitude > 0.1 and rel.Unit or Vector3.new(1, 0, 0)) * Opt.radius
+                        goal = center + (rel.Magnitude > 0.1 and rel.Unit or Vector3.new(1, 0, 0)) * orbitRadius
                         if wallHit(from, goal) then goal = center end
                     end
                     if goal and (goal - from).Magnitude > 3 then moveTo(hum, hrp, goal) end
