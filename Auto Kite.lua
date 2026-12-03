@@ -13,6 +13,8 @@
             bolak-balik: kalau saat rekam kamu mematikannya, saat play juga dimatikan.
     v1.2.0: Tombol Game Speed (1x / 1.5x / 2x) di baris GERAK, memakai remote ChangeTickSpeed (sama dengan
             Ard Hub). Kecepatan dipasang ulang otomatis tiap match baru. Skrip tetap TERPISAH dari Ard Hub.
+    v1.3.0: Tombol "Pilih" di baris MACRO untuk memilih macro mana yang dipakai (atau "otomatis" = ikut map).
+            Nama macro yang dipakai tampil di label. Play/Salin/Rekam mengikuti macro terpilih.
     Mode SURVIVAL Garden Tower Defense. Gabungan:
     1. Auto Kite (dari GTD_AutoKite v1.1.0) + menghindari lava (volcano_erupt).
     2. Macro build order: rekam PlaceUnit / Auto Upgrade / Sell, lalu play ulang.
@@ -26,7 +28,7 @@
     Macro disimpan per map: workspace/ArdHub/GTDSurvival/<MapId>.json
     Jarak serang musuh tetap dipelajari di ArdHub/gtd_enemy_ranges.json (dipakai bersama Auto Kite).
 ]]
-local VERSION = "1.2.0"
+local VERSION = "1.3.0"
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
@@ -49,6 +51,7 @@ local Opt = {
     placeMode = "Jalan",          -- "Jalan" | "Teleport"
     autoReplay = false, autoVote = false, diff = "Easy", autoSkip = true,
     gameSpeed = 1,                -- 1 | 1.5 | 2 (remote ChangeTickSpeed)
+    selectedMacro = "",           -- "" = otomatis (ikut map); selain itu nama file macro tanpa .json
     lastMap = "",                 -- macro terakhir yang dipakai (cadangan kalau MapId belum terbaca)
 }
 local CFG_FILE = "ArdHub/gtd_survival_config.json"
@@ -580,6 +583,22 @@ local function curMap()
     if Opt.lastMap ~= "" then return Opt.lastMap end
     return "survival"
 end
+local function curMacro()
+    if Opt.selectedMacro ~= "" then return Opt.selectedMacro end
+    return curMap()
+end
+local function listSurvMacros()
+    local out = {}
+    local ok, files = pcall(function() return listfiles and listfiles(MACRO_DIR) end)
+    if ok and type(files) == "table" then
+        for _, pth in ipairs(files) do
+            local n = tostring(pth):match("([^/\\]+)$")
+            if n and n:match("%.json$") then out[#out + 1] = (n:gsub("%.json$", "")) end
+        end
+    end
+    table.sort(out)
+    return out
+end
 local function saveMacro(map, actions)
     ensureFolder("ArdHub")
     ensureFolder(MACRO_DIR)
@@ -833,14 +852,14 @@ local function doUnitAction(a)
     return true
 end
 local function startPlay()
-    local map = curMap()
+    local map = curMacro()
     local acts = loadMacro(map)
     if not acts or #acts == 0 then
         log("Belum ada macro untuk " .. map)
         Play.on = false
         return false
     end
-    if map ~= Opt.lastMap and not M.mapId then map = Opt.lastMap end
+    if Opt.selectedMacro == "" and map ~= Opt.lastMap and not M.mapId then map = Opt.lastMap end
     Play.actions, Play.idx, Play.idMap, Play.map = acts, 1, {}, map
     if Opt.lastMap ~= map then Opt.lastMap = map saveCfg() end
     log(string.format("Play %s: %d aksi", map, #acts))
@@ -852,7 +871,7 @@ task.spawn(function()
         task.wait(0.25)
         if Play.on and not M.ended then
             reportErr("macro", pcall(function()
-                if not Play.actions or (M.mapId and Play.map ~= M.mapId) then
+                if not Play.actions or (Opt.selectedMacro == "" and M.mapId and Play.map ~= M.mapId) then
                     if not startPlay() then return end
                 end
                 local a = Play.actions[Play.idx]
@@ -988,9 +1007,10 @@ local radiusB = btn(col4(3), 52, BW4)
 local speedB = btn(col4(4), 52, BW4)
 -- Macro
 section("MACRO", 86)
-local recB = btn(col(1), 102, BW3)
-local playB = btn(col(2), 102, BW3)
-local copyB = btn(col(3), 102, BW3)
+local recB = btn(col4(1), 102, BW4)
+local playB = btn(col4(2), 102, BW4)
+local copyB = btn(col4(3), 102, BW4)
+local pilihB = btn(col4(4), 102, BW4)
 section("SYARAT PENEMPATAN (semua yang ON harus terpenuhi)", 136)
 local waveB = btn(col(1), 152, BW3)
 local timeB = btn(col(2), 152, BW3)
@@ -1087,7 +1107,7 @@ recB.MouseButton1Click:Connect(function()
     if not hookOk then log("Executor tidak mendukung hook: rekam tidak bisa") return end
     if Play.on then Play.on = false log("Play dihentikan untuk merekam") end
     refreshCtx()
-    Rec.on, Rec.actions, Rec.map = true, {}, curMap()
+    Rec.on, Rec.actions, Rec.map = true, {}, curMacro()
     log("Rekam ON (" .. Rec.map .. "). Taruh unit seperti biasa.")
 end)
 playB.MouseButton1Click:Connect(function()
@@ -1105,11 +1125,50 @@ playB.MouseButton1Click:Connect(function()
     end
 end)
 copyB.MouseButton1Click:Connect(function()
-    local map = curMap()
+    local map = curMacro()
     local acts = loadMacro(map)
     if not acts then log("Belum ada macro untuk " .. map) return end
     local ok = setclipboard and pcall(setclipboard, HttpService:JSONEncode({ map = map, actions = acts }))
     log(ok and ("Macro " .. map .. " disalin") or "setclipboard tidak didukung")
+end)
+-- daftar pilih macro (dropdown)
+local macroMenu = new("ScrollingFrame", {
+    Size = UDim2.new(0, W - 24, 0, 150), Position = UDim2.new(0, 12, 0, 130), BackgroundColor3 = T.bg,
+    BorderSizePixel = 0, Visible = false, ZIndex = 50, ScrollBarThickness = 4, ScrollBarImageColor3 = T.line,
+    CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = win,
+})
+corner(macroMenu, 8)
+new("UIStroke", { Color = T.line, Thickness = 1, Parent = macroMenu })
+new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = macroMenu })
+new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4), PaddingLeft = UDim.new(0, 4),
+    PaddingRight = UDim.new(0, 4), Parent = macroMenu })
+local function selectMacro(name)
+    Opt.selectedMacro = name
+    saveCfg()
+    if Play.on then Play.actions = nil end
+    macroMenu.Visible = false
+    log("Macro dipilih: " .. (name ~= "" and name or "otomatis (ikut map)"))
+end
+local function rebuildMacroMenu()
+    for _, c in ipairs(macroMenu:GetChildren()) do if c:IsA("TextButton") then c:Destroy() end end
+    local opts = { { "", "otomatis (ikut map)" } }
+    for _, f in ipairs(listSurvMacros()) do opts[#opts + 1] = { f, f } end
+    for _, o in ipairs(opts) do
+        local sel = o[1] == Opt.selectedMacro
+        local b = new("TextButton", {
+            Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = sel and T.brand or T.alt, BorderSizePixel = 0,
+            AutoButtonColor = true, Text = o[2], TextColor3 = sel and T.bg or T.ink, Font = Enum.Font.Gotham,
+            TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 51, Parent = macroMenu,
+        })
+        corner(b, 6)
+        new("UIPadding", { PaddingLeft = UDim.new(0, 8), Parent = b })
+        b.MouseButton1Click:Connect(function() selectMacro(o[1]) end)
+    end
+end
+pilihB.MouseButton1Click:Connect(function()
+    if macroMenu.Visible then macroMenu.Visible = false return end
+    rebuildMacroMenu()
+    macroMenu.Visible = true
 end)
 importB.MouseButton1Click:Connect(function()
     local text = importBox.Text
@@ -1148,6 +1207,7 @@ task.spawn(function()
             recB.BackgroundColor3 = Rec.on and T.red or T.alt
             on(playB, Play.on, Play.on and "■ Stop" or "▶ Play")
             on(copyB, false, "Salin")
+            on(pilihB, Opt.selectedMacro ~= "", "Pilih")
             on(waveB, Opt.useWave, "Wave " .. (Opt.useWave and "ON" or "OFF"))
             on(timeB, Opt.useTime, "Waktu " .. (Opt.useTime and "ON" or "OFF"))
             on(cashB, Opt.useCash, "Cash " .. (Opt.useCash and "ON" or "OFF"))
@@ -1163,7 +1223,8 @@ task.spawn(function()
             if Play.on and Play.actions then
                 macroL.Text = string.format("Macro %d/%d: %s", math.min(Play.idx, #Play.actions), #Play.actions, macroStatus)
             else
-                macroL.Text = "Macro: " .. (Rec.on and "merekam..." or (Play.on and macroStatus or "-"))
+                local selName = Opt.selectedMacro ~= "" and Opt.selectedMacro or ("otomatis (" .. curMap() .. ")")
+                macroL.Text = "Macro dipakai: " .. selName .. (Rec.on and " · merekam..." or "")
             end
             local r = {}
             for k, v in pairs(ranges) do r[#r + 1] = tostring(k):gsub("^enemy_", "") .. " " .. tostring(v) end
