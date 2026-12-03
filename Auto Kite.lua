@@ -22,6 +22,8 @@
     v1.5.0: Kite: belum ada unit = gerak BEBAS (hanya hindari musuh); sudah ada unit = mengorbit KELOMPOK UTAMA
             unit (unit yang menyendiri/outlier diabaikan dari pusat). Radius orbit OTOMATIS mengikuti sebaran
             unit; tombol Radius jadi batas minimum.
+    v1.5.1: perbaikan lag: anti-jitter + hindari sudut + memori kematian hanya dihitung untuk arah utama
+            (bukan lookahead), jadi jauh lebih ringan. Bobot anti-jitter diturunkan supaya gerak lebih gesit.
     Mode SURVIVAL Garden Tower Defense. Gabungan:
     1. Auto Kite (dari GTD_AutoKite v1.1.0) + menghindari lava (volcano_erupt).
     2. Macro build order: rekam PlaceUnit / Auto Upgrade / Sell, lalu play ulang.
@@ -35,7 +37,7 @@
     Macro disimpan per map: workspace/ArdHub/GTDSurvival/<MapId>.json
     Jarak serang musuh tetap dipelajari di ArdHub/gtd_enemy_ranges.json (dipakai bersama Auto Kite).
 ]]
-local VERSION = "1.5.0"
+local VERSION = "1.5.1"
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
@@ -405,7 +407,7 @@ local DEATH_R = 14
 local DIRS8, DIRS = {}, {}
 for i = 0, 7 do local a = i / 8 * math.pi * 2 DIRS8[#DIRS8 + 1] = Vector3.new(math.cos(a), 0, math.sin(a)) end
 for i = 0, 15 do local a = i / 16 * math.pi * 2 DIRS[#DIRS + 1] = Vector3.new(math.cos(a), 0, math.sin(a)) end
-local function pointScore(p, center, list, margin, dir, hz)
+local function pointScore(p, center, list, margin, dir, hz, top)
     local s, minClear = 0, math.huge
     for _, e in ipairs(list) do
         local safe = (tonumber(ranges[e.kind]) or DEFAULT_RANGE) + margin
@@ -442,10 +444,11 @@ local function pointScore(p, center, list, margin, dir, hz)
         local d = (p - sp).Magnitude
         if d < 15 then s = s - (15 - d) * 8 end
     end
-    -- anti-jitter: beri bonus kalau searah gerakan sebelumnya (jalur lebih mulus, tidak bergetar)
-    if lastHeading and dir then s = s + dir:Dot(lastHeading) * 2.5 end
-    -- hindari sudut: titik yang dikelilingi rintangan / tepi arena dihindari (murah, tanpa raycast)
-    do
+    -- term berat hanya untuk arah utama (bukan lookahead) supaya ringan di HP
+    if top then
+        -- anti-jitter: bonus kalau searah gerakan sebelumnya (jalur mulus, tapi bobot kecil biar tetap gesit)
+        if lastHeading and dir then s = s + dir:Dot(lastHeading) * 1.5 end
+        -- hindari sudut: titik yang dikelilingi rintangan / tepi arena dihindari
         local blk = 0
         for _, d8 in ipairs(DIRS8) do
             local q = p + d8 * 6
@@ -455,13 +458,13 @@ local function pointScore(p, center, list, margin, dir, hz)
             if bad then blk = blk + 1 end
         end
         if blk >= 3 then s = s - (blk - 2) * 10 end
-    end
-    -- memori kematian: hindari titik dekat lokasi mati sebelumnya di map ini
-    if deathCells then
-        for _, dc in ipairs(deathCells) do
-            local dx, dz = p.X - dc.x, p.Z - dc.z
-            local dd = math.sqrt(dx * dx + dz * dz)
-            if dd < DEATH_R then s = s - (DEATH_R - dd) * 1.5 * math.min(dc.n, 5) end
+        -- memori kematian: hindari titik dekat lokasi mati sebelumnya di map ini
+        if deathCells then
+            for _, dc in ipairs(deathCells) do
+                local dx, dz = p.X - dc.x, p.Z - dc.z
+                local dd = math.sqrt(dx * dx + dz * dz)
+                if dd < DEATH_R then s = s - (DEATH_R - dd) * 1.5 * math.min(dc.n, 5) end
+            end
         end
     end
     return s
@@ -470,7 +473,7 @@ local function score(from, dir, center, list, margin, hz)
     local step = 7
     local p = from + dir * step
     if segBlocked(from, p, Ctx.obstacles) then return -1e6, p end
-    local s = pointScore(p, center, list, margin, dir, hz)
+    local s = pointScore(p, center, list, margin, dir, hz, true)
     local now = os.clock()
     for _, b in ipairs(blockedDirs) do
         if b.untilT > now and dir:Dot(b.v) > 0.8 then s = s - 500 end
@@ -479,7 +482,7 @@ local function score(from, dir, center, list, margin, hz)
     for _, d2 in ipairs(DIRS8) do
         local p2 = p + d2 * step
         if not segBlocked(p, p2, Ctx.obstacles) then
-            best2 = math.max(best2, pointScore(p2, center, list, margin, d2, hz))
+            best2 = math.max(best2, pointScore(p2, center, list, margin, d2, hz, false))
         end
     end
     return s + 0.5 * best2, p
